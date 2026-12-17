@@ -45,7 +45,7 @@ def load_env(path):
 
 load_env(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 load_env(os.path.expanduser("~/gold_bot/.gold_env"))
-BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN", "")
+BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN") or os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
