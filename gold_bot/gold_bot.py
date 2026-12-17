@@ -2,6 +2,9 @@ import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from signal_tracker import record_signal
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from triple_indicators import evaluate_triple_filter
 from ai_validator import verify_signal_with_gemini
 from telegram import ReplyKeyboardMarkup
 import os
@@ -207,13 +210,17 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         eng = GoldUltraEngine(candles, htf_candles or candles).evaluate_gold()
         sig, conf, reasons_list = eng["signal"], eng["confidence"], eng["notes"]
 
+    v3_sig, v3_note = evaluate_triple_filter(candles, sig)
+    if v3_sig in ("CALL", "PUT"):
+        bg(record_signal, "Zaqora_V3", "XAU/USD", mode, v3_sig, v3_note)
     reasons_str = "\n".join(reasons_list[:5])
     report = (
         f"🥇 **تحليل الذهب XAU/USD ({label})**\n"
         f"💰 السعر الحالي: `{price:.2f}` | القوة: **{conf}%**\n"
         f"{psych}\n\n"
         f"{reasons_str}\n\n"
-        f"📌 الإشارة: **{sig}**"
+        f"📌 الأساسي (Base): **{sig}**\n"
+        f"{v3_note}"
     )
     _CACHE[mode] = (now, sig, report)
     return sig, report
@@ -348,7 +355,18 @@ async def auto_scanner_loop(app):
             if news_chk.get("danger"):
                 continue
 
-            # 3. شرط توافق فريمين معاً (5m + 15m)
+            # 3. فحص مستقل في الخلفية لنسخة V3 (5m) للمقارنة المستمرة
+            try:
+                c_5m_bg = await asyncio.to_thread(fetch_gold_candles, "5min", 70)
+                if c_5m_bg:
+                    eng_bg = GoldUltraEngine(c_5m_bg, c_5m_bg).evaluate_gold()
+                    v3_bg_sig, v3_bg_note = evaluate_triple_filter(c_5m_bg, eng_bg["signal"])
+                    if v3_bg_sig in ("CALL", "PUT"):
+                        bg(record_signal, "Zaqora_V3_Radar", "XAU/USD", "5m", v3_bg_sig, v3_bg_note)
+            except Exception as _v3e:
+                logging.warning(f"V3 background scan error: {_v3e}")
+
+            # 4. شرط توافق فريمين معاً (5m + 15m) للأساسي
             sig_5m, rep_5m = await asyncio.to_thread(analyze_gold, "5m")
             if sig_5m not in ("CALL", "PUT"):
                 continue

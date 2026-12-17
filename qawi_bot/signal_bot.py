@@ -1,4 +1,7 @@
 from signal_tracker import record_signal
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from triple_indicators import evaluate_triple_filter
 from ai_validator import verify_signal_with_gemini
 import asyncio
 import sys, os, logging
@@ -340,7 +343,7 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         stickers["PUT"] = fid
         message = "تم حفظ ملصق PUT. أرسل ملصق WAIT الآن."
     elif not stickers.get("WAIT"):
-        stickers["WAIT"] = fid
+        pending = context.user_data.pop("awaiting_sticker", None) or context.user_data.pop("pending_sticker", None) or context.user_data.pop("sticker_target", None); key = (pending or "WAIT").strip().upper(); key = key if key in ("CALL", "PUT", "WAIT") else "WAIT"; stickers[key] = fid
         message = "تم حفظ ملصق WAIT. اكتمل إعداد الملصقات الثلاثة."
     else:
         message = "الملصقات الثلاثة (CALL / PUT / WAIT) محفوظة مسبقاً. عدّل stickers.json إذا أردت استبدالها."
@@ -468,7 +471,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     photo = update.message.photo[-1]
     if not stickers.get("WAIT"):
-        stickers["WAIT"] = photo.file_id
+        pending = context.user_data.pop("awaiting_sticker", None) or context.user_data.pop("pending_sticker", None) or context.user_data.pop("sticker_target", None); key = (pending or "WAIT").strip().upper(); key = key if key in ("CALL", "PUT", "WAIT") else "WAIT"; stickers[key] = photo.file_id
         save_stickers(stickers)
         await update.message.reply_text("تم حفظ صورة WAIT بشكل دائم في stickers.json.")
         return
