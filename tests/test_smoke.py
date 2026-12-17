@@ -90,3 +90,25 @@ def test_stats_report_ties_separately_for_both_bots():
         assert "tot_tie" in source
         assert "⚖️ التعادل" in source
         assert "tot_decisive = tot_w + tot_l" in source
+
+
+def test_tracker_selects_only_completed_candle_containing_expiry():
+    tracker = load("tracker_candle_test", ROOT / "gold_bot" / "signal_tracker.py")
+    expiry = 10_000
+    values = [
+        {"datetime": "1970-01-01 02:45:00", "close": "101"},
+        {"datetime": "1970-01-01 02:50:00", "close": "102"},
+        {"datetime": "1970-01-01 02:55:00", "close": "103"},
+    ]
+    # 10,000 seconds is 02:46:40 UTC: the 02:45–02:50 bar contains expiry.
+    assert tracker._select_expiry_candle(values, expiry, 10_300, "5m") == 102.0
+    # A candle that has not fully closed must never be used as an outcome.
+    assert tracker._select_expiry_candle(values, expiry, 10_100, "5m") == 0.0
+
+
+def test_monthly_expiry_uses_calendar_month():
+    tracker = load("tracker_month_test", ROOT / "gold_bot" / "signal_tracker.py")
+    import datetime as dt
+    start = int(dt.datetime(2026, 1, 31, 12, tzinfo=dt.timezone.utc).timestamp())
+    end = dt.datetime.fromtimestamp(tracker._expiry_timestamp(start, "1M"), tz=dt.timezone.utc)
+    assert end == dt.datetime(2026, 2, 28, 12, tzinfo=dt.timezone.utc)
