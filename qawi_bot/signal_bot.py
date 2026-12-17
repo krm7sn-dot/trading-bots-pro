@@ -1,0 +1,666 @@
+from signal_tracker import record_signal
+from ai_validator import verify_signal_with_gemini
+import asyncio
+import sys, os, logging
+from forex_ultra_engine import GoldUltraEngine as ForexUltraEngine
+import forex_news as fn
+import json
+import os
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+
+_BG_TASKS = set()
+
+def bg(fn, *args):
+    # تشغيل دالة ثقيلة بالخلفية دون تأخير إرسال الإشارة، مع الاحتفاظ بمرجع المهمة
+    import asyncio as _aio, logging as _lg
+    t = _aio.create_task(_aio.to_thread(fn, *args))
+    _BG_TASKS.add(t)
+    def _done(x):
+        _BG_TASKS.discard(x)
+        if not x.cancelled() and x.exception():
+            _lg.error("background task failed: %s", x.exception())
+    t.add_done_callback(_done)
+
+PROJECT_DIR = Path(__file__).resolve().parent
+
+def _load_env_file(path: Path) -> None:
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+_load_env_file(PROJECT_DIR / ".env")
+TOKEN = os.environ.get("BOT_TOKEN", "")
+TD_KEY = os.environ.get("TD_API_KEY", "")
+STICKERS_FILE = PROJECT_DIR / "stickers.json"
+
+PAIRS = [
+    "USD/JPY", "EUR/JPY",
+    "CAD/JPY", "AUD/JPY",
+    "AUD/USD", "AUD/CAD",
+    "GBP/USD", "GBP/AUD",
+    "GBP/CAD", "GBP/CHF",
+    "GBP/JPY", "USD/CAD",
+    "USD/CHF", "EUR/GBP",
+    "CHF/JPY", "EUR/AUD",
+    "EUR/CAD", "EUR/CHF",
+]
+DEFAULT_PAIR = "EUR/USD"
+TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
+ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
+
+def is_admin(update: Update) -> bool:
+    return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
+
+def load_stickers() -> dict:
+    if STICKERS_FILE.exists():
+        try:
+            data = json.loads(STICKERS_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {"CALL": "", "PUT": "", "WAIT": ""}
+        except (OSError, json.JSONDecodeError):
+            logging.exception("Could not read stickers.json; using empty defaults")
+    return {"CALL": "", "PUT": "", "WAIT": ""}
+
+def save_stickers(data: dict) -> None:
+    STICKERS_FILE.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+stickers = load_stickers()
+
+def ema(values: list[float], period: int) -> float:
+    k = 2 / (period + 1)
+    result = values[0]
+    for price in values[1:]:
+        result = price * k + result * (1 - k)
+    return result
+
+def rsi(values: list[float], period: int = 14) -> float:
+    gains = [max(values[i] - values[i - 1], 0.0) for i in range(1, len(values))]
+    losses = [max(values[i - 1] - values[i], 0.0) for i in range(1, len(values))]
+    avg_gain = sum(gains[-period:]) / period
+    avg_loss = sum(losses[-period:]) / period
+    if avg_loss == 0:
+        return 100.0
+    return 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+
+import time
+
+_CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
+CACHE_SECONDS = 5
+
+def adx(closed: list[dict], period: int = 14) -> float:
+    if len(closed) < period + 2:
+        return 0.0
+    trs, plus_dm, minus_dm = [], [], []
+    for i in range(1, len(closed)):
+        h = float(closed[i]["high"])
+        l = float(closed[i]["low"])
+        pc = float(closed[i - 1]["close"])
+        ph = float(closed[i - 1]["high"])
+        pl = float(closed[i - 1]["low"])
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        up = h - ph
+        dn = pl - l
+        trs.append(tr)
+        plus_dm.append(up if up > dn and up > 0 else 0.0)
+        minus_dm.append(dn if dn > up and dn > 0 else 0.0)
+    atr = sum(trs[:period])
+    p_sm = sum(plus_dm[:period])
+    m_sm = sum(minus_dm[:period])
+    dxs = []
+    for i in range(period, len(trs)):
+        atr = atr - (atr / period) + trs[i]
+        p_sm = p_sm - (p_sm / period) + plus_dm[i]
+        m_sm = m_sm - (m_sm / period) + minus_dm[i]
+        p_di = 100.0 * (p_sm / max(atr, 1e-9))
+        m_di = 100.0 * (m_sm / max(atr, 1e-9))
+        denom = p_di + m_di
+        dxs.append(100.0 * abs(p_di - m_di) / denom if denom > 0 else 0.0)
+    return sum(dxs[-period:]) / max(len(dxs[-period:]), 1)
+
+def detect_last_fvg(closed: list[dict]) -> str:
+    for i in range(len(closed) - 1, 1, -1):
+        c1_high = float(closed[i - 2]["high"])
+        c1_low = float(closed[i - 2]["low"])
+        c3_high = float(closed[i]["high"])
+        c3_low = float(closed[i]["low"])
+        if c3_low > c1_high:
+            return "FVG صاعد"
+        if c3_high < c1_low:
+            return "FVG هابط"
+    return "بدون FVG قريب"
+
+from pro_analyzer import MegaMarketAnalyzer
+
+_H4_CACHE: dict[str, tuple[float, list[dict]]] = {}
+
+def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
+    if pair in _H4_CACHE and (now - _H4_CACHE[pair][0]) < 1800:
+        return _H4_CACHE[pair][1]
+    params = urllib.parse.urlencode({
+        "symbol": pair,
+        "interval": "4h",
+        "outputsize": 60,
+        "apikey": TD_KEY,
+        "timezone": "Asia/Baghdad",
+    })
+    url = f"https://api.twelvedata.com/time_series?{params}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if "values" not in data or len(data["values"]) < 20:
+        return []
+    candles = list(reversed(data["values"]))
+    _H4_CACHE[pair] = (now, candles)
+    return candles
+
+def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
+    tf_map = {"1min": "1min", "5min": "5min", "15min": "15min", "30min": "30min", "1H": "1h", "4H": "4h"}
+    api_interval = tf_map.get(timeframe, "1min")
+    cache_key = (pair, timeframe)
+    is_scalp = False
+    ttl = 10 if is_scalp else CACHE_SECONDS
+    now = time.monotonic()
+    if cache_key in _CACHE and (now - _CACHE[cache_key][0]) < ttl:
+        _, direction, note = _CACHE[cache_key]
+        return direction, note
+
+    params = urllib.parse.urlencode({
+        "symbol": pair,
+        "interval": api_interval,
+        "outputsize": 70,
+        "apikey": TD_KEY,
+        "timezone": "Asia/Baghdad",
+    })
+    url = f"https://api.twelvedata.com/time_series?{params}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    if "values" not in data or len(data["values"]) < 35:
+        return "WAIT", data.get("message", "تعذر جلب شموع كافية حالياً.")
+
+    candles_ltf = list(reversed(data["values"]))
+    last_closed = candles_ltf[-2]
+    if is_scalp:
+        analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_ltf)
+        res = analyzer.generate_scalping_signal()
+    else:
+        candles_h4 = _fetch_h4_candles(pair, now)
+        if not candles_h4:
+            candles_h4 = candles_ltf
+        if fn.is_pair_in_news_danger(pair, 20):
+            return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
+        ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_gold()
+        direction = ultra.get("signal", "WAIT")
+    confidence = ultra.get("confidence", 0)
+    reasons_list = ultra.get("reasons") or ultra.get("notes") or []
+    reasons_text = "\n".join(reasons_list[:4])
+
+    note = (
+        f"آخر شمعة مغلقة: {last_closed['datetime']}\n"
+        f"Close: {float(last_closed['close']):.5f} | قوة الإشارة: {confidence}%\n"
+        f"{reasons_text}"
+    )
+
+    _CACHE[cache_key] = (now, direction, note)
+    return direction, note
+
+PAIR_LABELS = {
+    "XAU/USD": "🟡 🥇 XAUUSD",
+    "XAG/USD": "⚪ 🥈 XAGUSD",
+    "WTI/USD": "🛢️ WTIUSD",
+    "BTC/USD": "🟠 ₿ Bitcoin",
+    "EUR/USD": "🇪🇺🇺🇸 EURUSD",
+    "USD/JPY": "🇺🇸🇯🇵 USDJPY",
+    "GBP/USD": "🇬🇧🇺🇸 GBPUSD",
+    "AUD/USD": "🇦🇺🇺🇸 AUDUSD",
+    "USD/CAD": "🇺🇸🇨🇦 USDCAD",
+    "USD/CHF": "🇺🇸🇨🇭 USDCHF",
+    "NZD/USD": "🇳🇿🇺🇸 NZDUSD",
+    "EUR/JPY": "🇪🇺🇯🇵 EURJPY",
+    "GBP/JPY": "🇬🇧🇯🇵 GBPJPY",
+    "AUD/JPY": "🇦🇺🇯🇵 AUDJPY",
+    "NZD/JPY": "🇳🇿🇯🇵 NZDJPY",
+    "CAD/JPY": "🇨🇦🇯🇵 CADJPY",
+    "CHF/JPY": "🇨🇭🇯🇵 CHFJPY",
+    "EUR/GBP": "🇪🇺🇬🇧 EURGBP",
+    "EUR/AUD": "🇪🇺🇦🇺 EURAUD",
+    "EUR/NZD": "🇪🇺🇳🇿 EURNZD",
+    "EUR/CAD": "🇪🇺🇨🇦 EURCAD",
+    "EUR/CHF": "🇪🇺🇨🇭 EURCHF",
+    "GBP/AUD": "🇬🇧🇦🇺 GBPAUD",
+    "GBP/NZD": "🇬🇧🇳🇿 GBPNZD",
+    "GBP/CAD": "🇬🇧🇨🇦 GBPCAD",
+    "GBP/CHF": "🇬🇧🇨🇭 GBPCHF",
+    "AUD/NZD": "🇦🇺🇳🇿 AUDNZD",
+    "AUD/CAD": "🇦🇺🇨🇦 AUDCAD",
+    "AUD/CHF": "🇦🇺🇨🇭 AUDCHF",
+    "NZD/CAD": "🇳🇿🇨🇦 NZDCAD",
+    "NZD/CHF": "🇳🇿🇨🇭 NZDCHF",
+    "CAD/CHF": "🇨🇦🇨🇭 CADCHF",
+}
+
+def main_menu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💱 العملات (28 زوج فوركس)", callback_data="menu:forex")],
+            ])
+
+def pairs_keyboard() -> InlineKeyboardMarkup:
+    ordered_28 = [
+        "EUR/USD", "USD/JPY", "GBP/USD",
+        "AUD/USD", "USD/CAD", "USD/CHF",
+        "NZD/USD", "EUR/JPY", "EUR/GBP",
+        "EUR/AUD", "EUR/NZD", "EUR/CAD",
+        "EUR/CHF", "GBP/JPY", "GBP/AUD",
+        "GBP/NZD", "GBP/CAD", "GBP/CHF",
+        "AUD/JPY", "AUD/NZD", "AUD/CAD",
+        "AUD/CHF", "NZD/JPY", "NZD/CAD",
+        "NZD/CHF", "CAD/JPY", "CAD/CHF",
+        "CHF/JPY",
+    ]
+    rows = [
+        [
+            InlineKeyboardButton(PAIR_LABELS[pr], callback_data=f"pair:{pr}")
+            for pr in ordered_28[i : i + 3]
+        ]
+        for i in range(0, len(ordered_28), 3)
+    ]
+    rows.append([InlineKeyboardButton("⬅️ القائمة الرئيسية", callback_data="menu:pairs")])
+    return InlineKeyboardMarkup(rows)
+
+def commodities_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🟡 🥇 XAUUSD", callback_data="pair:XAU/USD"),
+            InlineKeyboardButton("🟠 ₿ Bitcoin", callback_data="pair:BTC/USD"),
+        ],
+        [InlineKeyboardButton("⬅️ القائمة الرئيسية", callback_data="menu:pairs")],
+    ])
+
+def timeframe_keyboard(pair: str) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(f"{tf} 🟢 {pair}", callback_data=f"sig:{tf}")]
+        for tf in TIMEFRAMES
+    ]
+    rows.append([
+        InlineKeyboardButton("⬅️ Back", callback_data="menu:back"),
+        InlineKeyboardButton("🔝 Main Menu", callback_data="menu:pairs"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+def pairs_reply_keyboard() -> ReplyKeyboardMarkup:
+    all_pairs = ["EUR/USD"] + [x for x in PAIRS if x != "EUR/USD"]
+    short_pairs = [x.replace("/", "") for x in all_pairs]
+    rows = [short_pairs[i:i+4] for i in range(0, len(short_pairs), 4)]
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
+
+_CURR_FLAGS = {"EUR":"🇪🇺","USD":"🇺🇸","GBP":"🇬🇧","JPY":"🇯🇵","AUD":"🇦🇺","CAD":"🇨🇦","CHF":"🇨🇭","NZD":"🇳🇿"}
+def _pair_with_flags(pair: str) -> str:
+    parts = pair.split("/")
+    if len(parts) == 2:
+        f1 = _CURR_FLAGS.get(parts[0].strip().upper(), "")
+        f2 = _CURR_FLAGS.get(parts[1].strip().upper(), "")
+        return f"{f1}{f2} {pair}".strip()
+    return pair
+
+def timeframes_reply_keyboard(pair: str = DEFAULT_PAIR) -> ReplyKeyboardMarkup:
+    rows = [
+        ["1m", "5m", "15m", "30m"],
+        ["1h", "4h"],
+        [_pair_with_flags(pair)],
+    ]
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        await update.message.reply_text("⛔ عذراً، هذا البوت خاص.")
+        return
+    pair = context.user_data.setdefault("pair", DEFAULT_PAIR)
+    await update.message.reply_text(
+        f"🤖 Marshal.Bot جاهز!\n📊 الزوج الحالي: {_pair_with_flags(pair)}\nاختر الفريم من الأزرار بالأسفل:",
+        reply_markup=timeframes_reply_keyboard(pair),
+    )
+
+async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update) or not update.message or not update.message.sticker:
+        return
+    fid = update.message.sticker.file_id
+    if not stickers.get("CALL"):
+        stickers["CALL"] = fid
+        message = "تم حفظ ملصق CALL. أرسل ملصق PUT الآن."
+    elif not stickers.get("PUT"):
+        stickers["PUT"] = fid
+        message = "تم حفظ ملصق PUT. أرسل ملصق WAIT الآن."
+    elif not stickers.get("WAIT"):
+        stickers["WAIT"] = fid
+        message = "تم حفظ ملصق WAIT. اكتمل إعداد الملصقات الثلاثة."
+    else:
+        message = "الملصقات الثلاثة (CALL / PUT / WAIT) محفوظة مسبقاً. عدّل stickers.json إذا أردت استبدالها."
+    save_stickers(stickers)
+    pair = context.user_data.get("pair", DEFAULT_PAIR)
+    await update.message.reply_text(message, reply_markup=timeframes_reply_keyboard(pair))
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        return
+    query = update.callback_query
+    await query.answer()
+
+    if query.data == "menu:commodities":
+        await query.message.edit_text("اختر السلعة أو العملة الرقمية:", reply_markup=commodities_keyboard())
+        return
+
+    if query.data == "menu:forex":
+        context.user_data["section"] = "forex"
+        await query.message.edit_text("اختر زوج العملات:", reply_markup=pairs_keyboard())
+        return
+
+    if query.data == "menu:commodities":
+        context.user_data["section"] = "commodities"
+        await query.message.edit_text("اختر السلعة أو العملة الرقمية:", reply_markup=commodities_keyboard())
+        return
+
+    if query.data == "menu:back":
+        sec = context.user_data.get("section", "main")
+        if sec == "commodities":
+            await query.message.edit_text("اختر السلعة أو العملة الرقمية:", reply_markup=commodities_keyboard())
+        elif sec == "forex":
+            await query.message.edit_text("اختر زوج العملات:", reply_markup=pairs_keyboard())
+        else:
+            await query.message.edit_text("اختر القسم:", reply_markup=pairs_reply_keyboard())
+        return
+
+    if query.data == "menu:pairs":
+        await query.message.reply_text("اختر زوج العملات:", reply_markup=pairs_reply_keyboard())
+        return
+
+    if query.data.startswith("pair:"):
+        selected = query.data.split(":", 1)[1]
+        context.user_data["pair"] = selected
+        await query.message.reply_text(
+            f"الزوج النشط: {selected}\nاضغط على الفريم لتحليل آخر شمعة مغلقة:",
+            reply_markup=timeframe_keyboard(selected),
+        )
+        return
+
+    pair = context.user_data.get("pair", DEFAULT_PAIR)
+    timeframe = query.data.split(":", 1)[1]
+    try:
+        direction, note = await asyncio.to_thread(get_signal, pair, timeframe)
+        if direction in ("CALL", "PUT"):
+            direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
+        if direction in ("CALL", "PUT"):
+            bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note)
+    except Exception as exc:
+        await query.message.reply_text(f"تعذر الاتصال بـ Twelve Data: {exc}")
+        return
+
+    await query.message.reply_text(f"{timeframe} 🟢 {pair}")
+
+    sticker_id = stickers.get(direction, "")
+    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+        try:
+            await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
+        except Exception as exc:
+            logging.warning("Signal media send failed: %s", exc)
+    await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
+    await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
+
+
+import re
+import subprocess
+import tempfile
+
+QUOTE_FIX = {
+    "US": "USD", "USE": "USD", "USO": "USD",
+    "JP": "JPY", "JPV": "JPY",
+    "GB": "GBP", "AU": "AUD", "NZ": "NZD",
+    "CA": "CAD", "CH": "CHF", "EU": "EUR", "MX": "MXN",
+}
+MAJOR_CODES = {"EUR", "USD", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "MXN"}
+
+def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tuple[str, int]]]:
+    out = subprocess.run(
+        ["tesseract", img_path, "stdout", "--psm", "6"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    lines = out.stdout.splitlines()
+    found: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for i, line in enumerate(lines):
+        upper = line.upper()
+        if re.search(r"[O0][T7][C(\[]|\([O0]|\b(?:INR|ARS|NGN|BDT|PHP|PKR|BRL|TRY|IDR|COP|EGP|DZD)\b", upper):
+            continue
+        m = re.search(r"\b([A-Z]{3})\s*/\s*([A-Z0-9]{2,3})\b", upper)
+        if not m:
+            continue
+        base = m.group(1)
+        quote = QUOTE_FIX.get(m.group(2), m.group(2))
+        if base not in MAJOR_CODES or quote not in MAJOR_CODES or base == quote:
+            continue
+        pair = f"{base}/{quote}"
+        if pair in seen:
+            continue
+        seen.add(pair)
+        window = line + " " + (lines[i + 1] if i + 1 < len(lines) else "")
+        pcts = [int(x) for x in re.findall(r"(\d{2,3})\s*%", window) if 50 <= int(x) <= 100]
+        payout = max(pcts) if pcts else 0
+        found.append((pair, payout))
+    if not found:
+        return None, 0, []
+    found.sort(key=lambda item: item[1], reverse=True)
+    return found[0][0], found[0][1], found
+
+async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        return
+    if not update.message or not update.message.photo:
+        return
+    photo = update.message.photo[-1]
+    if not stickers.get("WAIT"):
+        stickers["WAIT"] = photo.file_id
+        save_stickers(stickers)
+        await update.message.reply_text("تم حفظ صورة WAIT بشكل دائم في stickers.json.")
+        return
+    tg_file = await photo.get_file()
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+        tmp_path = tmp.name
+    try:
+        await tg_file.download_to_drive(tmp_path)
+        best_pair, best_payout, all_real = pick_best_pair_from_image(tmp_path)
+    except Exception as exc:
+        await update.message.reply_text(f"تعذر قراءة الصورة: {exc}")
+        return
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+
+    if not best_pair:
+        await update.message.reply_text(
+            "لم أجد أزواجاً حقيقية (بدون OTC) واضحة في الصورة. أرسل لقطة شاشة واضحة لقائمة الأزواج."
+        )
+        return
+
+    context.user_data["pair"] = best_pair
+    summary = " | ".join(f"{pr} ({pc}%)" if pc else pr for pr, pc in all_real[:5])
+    direction, note = await asyncio.to_thread(get_signal, best_pair, "1min")
+    if direction in ("CALL", "PUT"):
+        direction = await asyncio.to_thread(verify_signal_with_gemini, best_pair, "1min", direction, note)
+    if direction in ("CALL", "PUT"):
+        bg(record_signal, "Marshal.Bot_OCR", best_pair, "1min", direction, note)
+    await update.message.reply_text(
+        f"الأزواج الحقيقية المقروءة: {summary}\n"
+        f"الاختيار الأعلى عائداً: {best_pair}"
+        + (f" ({best_payout}%)" if best_payout else "")
+        + f"\n\n1min 🟢 {best_pair}"
+    )
+    sticker_id = stickers.get(direction, "")
+    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+        try:
+            await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
+        except Exception as exc:
+            logging.warning("Signal media send failed: %s", exc)
+    await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
+    await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
+
+
+OTC_FILE = PROJECT_DIR / "otc_closes.json"
+
+def load_otc() -> dict[str, list[float]]:
+    if OTC_FILE.exists():
+        try:
+            return json.loads(OTC_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+def save_otc(data: dict[str, list[float]]) -> None:
+    OTC_FILE.write_text(json.dumps(data), encoding="utf-8")
+
+OTC_MANUAL: dict[str, list[float]] = load_otc()
+
+async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        return
+    if not update.message or not update.message.text:
+        return
+    txt = update.message.text.strip()
+    if "تغيير الزوج" in txt or txt.startswith("🔄") or any(txt.startswith(fl) for fl in _CURR_FLAGS.values()):
+        await update.message.reply_text("💱 اختر زوج العملات:", reply_markup=pairs_reply_keyboard())
+        return
+    upper_txt = txt.upper().replace(" ", "").replace("⚡", "")
+    all_valid_pairs = ["EUR/USD"] + [x for x in PAIRS if x != "EUR/USD"]
+    pair_map = {x.replace("/", ""): x for x in all_valid_pairs}
+    pair_map.update({x: x for x in all_valid_pairs})
+    if upper_txt in pair_map:
+        chosen = pair_map[upper_txt]
+        context.user_data["pair"] = chosen
+        await update.message.reply_text(f"{_pair_with_flags(chosen)}", reply_markup=timeframes_reply_keyboard(chosen))
+        return
+    tf_aliases = {"1":"1min","1M":"1min","1MIN":"1min","5":"5min","5M":"5min","5MIN":"5min","15":"15min","15M":"15min","15MIN":"15min","30":"30min","30M":"30min","30MIN":"30min","60":"1H","1H":"1H","1HR":"1H","240":"4H","4H":"4H","4HR":"4H"}
+    if upper_txt in tf_aliases:
+        pair = context.user_data.get("pair", DEFAULT_PAIR)
+        tf = tf_aliases[upper_txt]
+        direction, note = await asyncio.to_thread(get_signal, pair, tf)
+        if direction in ("CALL", "PUT"):
+            direction = await asyncio.to_thread(verify_signal_with_gemini, pair, tf, direction, note)
+        if direction in ("CALL", "PUT"):
+            bg(record_signal, "Marshal.Bot", pair, tf, direction, note)
+        sid = stickers.get(direction, "")
+        kb = timeframes_reply_keyboard(pair)
+        if direction in ("CALL", "PUT", "WAIT") and sid:
+            try:
+                await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
+            except Exception as exc:
+                logging.warning("Signal media send failed: %s", exc)
+        await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
+        return
+
+    pair = context.user_data.get("pair", DEFAULT_PAIR)
+
+    if txt.lower() in ("reset", "مسح"):
+        OTC_MANUAL.pop(pair, None)
+        save_otc(OTC_MANUAL)
+        await update.message.reply_text(f"تم مسح إغلاقات {pair}.")
+        return
+
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", txt)]
+    if not nums:
+        return
+
+    current = OTC_MANUAL.get(pair, [])
+    current = nums[-60:] if len(nums) >= 25 else (current + nums)[-60:]
+    OTC_MANUAL[pair] = current
+    save_otc(OTC_MANUAL)
+
+    if len(current) < 25:
+        await update.message.reply_text(f"المحفوظ لـ {pair}: {len(current)}/25 إغلاق.")
+        return
+
+    direction, note = await asyncio.to_thread(get_signal, pair, "1min")
+    await update.message.reply_text(f"1min 🟢 {pair}")
+    sticker_id = stickers.get(direction, "")
+    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+        try:
+            await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
+        except Exception as exc:
+            logging.warning("Signal media send failed: %s", exc)
+    await update.message.reply_text(f"{direction} — {pair} (1min)\n{note}")
+    await update.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
+
+
+async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        return
+    import sqlite3
+    conn = sqlite3.connect((os.environ.get("SIGNAL_DB_PATH") or str(PROJECT_DIR / "data" / "signals.sqlite3")))
+    grouped = conn.execute("SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2").fetchall()
+    last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
+    conn.close()
+
+    summary = {}
+    tot_w = tot_l = tot_p = tot_nd = 0
+    for b, tf, res, cnt in grouped:
+        key = f"{b} | {tf}"
+        summary.setdefault(key, {"WIN": 0, "LOSS": 0, "PENDING": 0, "NO_DATA": 0})
+        summary[key][res] = summary[key].get(res, 0) + cnt
+        if res == "WIN": tot_w += cnt
+        elif res == "LOSS": tot_l += cnt
+        elif res == "PENDING": tot_p += cnt
+        elif res == "NO_DATA": tot_nd += cnt
+
+    tot_done = tot_w + tot_l
+    overall_wr = (tot_w / tot_done * 100.0) if tot_done > 0 else 0.0
+    lines = [
+        "📊 **إحصائيات الأداء التفصيلية (التعادل 55.6%)**",
+        "",
+        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}**",
+        f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**",
+        f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})",
+        "",
+        "📂 الأداء حسب البوت والفريم (⚪ = أقل من 100 صفقة منتهية):",
+    ]
+    if not summary:
+        lines.append("• لا توجد صفقات مسجلة بعد.")
+    for k, d in summary.items():
+        done = d["WIN"] + d["LOSS"]
+        wr = (d["WIN"] / done * 100.0) if done > 0 else 0.0
+        flag = "🟢" if wr >= 55.6 and done >= 100 else ("🔴" if done >= 100 else "⚪")
+        lines.append(f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})")
+
+    lines.append("")
+    lines.append("📌 **آخر 5 صفقات:**")
+    for b, sym, tf, dr, ep, xp, r in last5:
+        lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
+
+    await update.message.reply_text("\n".join(lines).replace("**", ""))
+
+def main() -> None:
+    if not TOKEN:
+        raise SystemExit("BOT_TOKEN is missing. Copy .env.example to .env and set it.")
+    if not ADMIN_ID:
+        raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
+    if not TD_KEY:
+        raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
+    app = Application.builder().token(TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(MessageHandler(filters.Sticker.ALL, save_sticker))
+    app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.run_polling(drop_pending_updates=True, )
+
+if __name__ == "__main__":
+    main()
+
+

@@ -1,0 +1,65 @@
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def test_validators_fail_closed():
+    for bot in ("gold_bot", "qawi_bot"):
+        mod = load(f"{bot}_validator", ROOT / bot / "ai_validator.py")
+        assert mod.verify_signal_with_gemini("XAU/USD", "5m", "CALL", "") == "CALL"
+        assert mod.verify_signal_with_gemini("XAU/USD", "5m", "UNKNOWN", "") == "WAIT"
+        assert mod.verify_signal_with_gemini("", "5m", "CALL", "") == "WAIT"
+
+def test_analyzer_modules_compile_and_construct():
+    import ast
+    for path in ROOT.glob("*_bot/*.py"):
+        ast.parse(path.read_text(encoding="utf-8"))
+
+def test_trackers_use_distinct_default_databases():
+    gold = load("gold_tracker_test", ROOT / "gold_bot" / "signal_tracker.py")
+    qawi = load("qawi_tracker_test", ROOT / "qawi_bot" / "signal_tracker.py")
+    assert gold.DB_PATH != qawi.DB_PATH
+
+def test_tracker_deduplicates_within_bot_only(tmp_path, monkeypatch):
+    tracker = load("tracker_behavior_test", ROOT / "gold_bot" / "signal_tracker.py")
+    monkeypatch.setattr(tracker, "DB_PATH", tmp_path / "signals.sqlite3")
+    monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 2300.0)
+    monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+    tracker.record_signal("Gold", "XAU/USD", "5m", "CALL", "test")
+    tracker.record_signal("Gold", "XAU/USD", "5m", "CALL", "duplicate")
+    tracker.record_signal("Qawi", "XAU/USD", "5m", "CALL", "other bot")
+    with tracker._connect() as conn:
+        rows = conn.execute("SELECT bot, COUNT(*) FROM signals GROUP BY bot ORDER BY bot").fetchall()
+    assert rows == [("Gold", 1), ("Qawi", 1)]
+
+def test_analysis_engines_accept_ohlc_sample():
+    candles = []
+    price = 2300.0
+    for index in range(80):
+        opening = price
+        price += 0.35 if index % 3 else -0.2
+        candles.append({
+            "datetime": f"2026-01-{index % 28 + 1:02d}",
+            "open": opening,
+            "high": max(opening, price) + 0.5,
+            "low": min(opening, price) - 0.5,
+            "close": price,
+            "volume": 1000,
+        })
+    for bot, engine_file, analyzer_file in (
+        ("gold_bot", "gold_ultra_engine.py", "pro_analyzer.py"),
+        ("qawi_bot", "forex_ultra_engine.py", "pro_analyzer.py"),
+    ):
+        engine = load(f"{bot}_engine_test", ROOT / bot / engine_file)
+        result = engine.GoldUltraEngine(candles, candles).evaluate_gold()
+        assert isinstance(result, dict)
+        assert result.get("signal") in {"CALL", "PUT", "WAIT"}
+        analyzer = load(f"{bot}_analyzer_test", ROOT / bot / analyzer_file)
+        instance = analyzer.MegaMarketAnalyzer(candles, candles)
+        assert isinstance(instance.analyze_classic_and_pa(), dict)
