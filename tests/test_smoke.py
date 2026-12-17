@@ -63,3 +63,27 @@ def test_analysis_engines_accept_ohlc_sample():
         analyzer = load(f"{bot}_analyzer_test", ROOT / bot / analyzer_file)
         instance = analyzer.MegaMarketAnalyzer(candles, candles)
         assert isinstance(instance.analyze_classic_and_pa(), dict)
+
+def test_env_examples_are_tracked_and_secret_free():
+    for bot in ("gold_bot", "qawi_bot"):
+        path = ROOT / bot / ".env.example"
+        assert path.is_file()
+        content = path.read_text(encoding="utf-8")
+        assert "TD_API_KEY=" in content
+        assert "ADMIN_ID=" in content
+        assert all(not line.split("=", 1)[1].strip() for line in content.splitlines() if "=" in line)
+
+def test_gitignore_keeps_env_templates_trackable():
+    rules = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".env" in rules
+    assert ".env.*" in rules
+    assert "!.env.example" in rules
+    assert "!.env.template" in rules
+
+def test_stats_report_ties_separately_for_both_bots():
+    for path in (ROOT / "gold_bot" / "gold_bot.py", ROOT / "qawi_bot" / "signal_bot.py"):
+        source = path.read_text(encoding="utf-8")
+        assert 'res == "TIE"' in source
+        assert "tot_tie" in source
+        assert "⚖️ التعادل" in source
+        assert "tot_decisive = tot_w + tot_l" in source
