@@ -1,8 +1,18 @@
-import os, re, sqlite3, time, threading, urllib.request, urllib.parse, json, logging
+import calendar
+import datetime as dt
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
+
 
 def _load_local_env():
     candidates = [_PROJECT_DIR / ".env"]
@@ -17,14 +27,35 @@ def _load_local_env():
                 if not line or line.startswith("#") or "=" not in line:
                     continue
                 key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+                os.environ.setdefault(key.strip(), value.strip().strip("\\"'"))
         except OSError:
             logging.warning("Could not read environment file %s", env_file)
+
 
 _load_local_env()
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
 DB_PATH = Path(os.environ.get("SIGNAL_DB_PATH") or str(_DEFAULT_DB)).expanduser()
-TF_SECONDS = {"1m":60,"1min":60,"5m":300,"5min":300,"15m":900,"15min":900,"30m":1800,"30min":1800,"1h":3600,"1H":3600,"4h":14400,"4H":14400,"1D":86400,"1d":86400,"1W":604800,"1w":604800,"1M":2592000}
+
+# Keep these aliases compatible with the timeframe names used by both bots.
+TF_INTERVALS = {
+    "1m": "1min", "1min": "1min",
+    "5m": "5min", "5min": "5min",
+    "15m": "15min", "15min": "15min",
+    "30m": "30min", "30min": "30min",
+    "1h": "1h", "1H": "1h",
+    "4h": "4h", "4H": "4h",
+    "1d": "1day", "1D": "1day",
+    "1w": "1week", "1W": "1week",
+    "1M": "1month",
+}
+TF_SECONDS = {
+    "1m": 60, "1min": 60, "5m": 300, "5min": 300,
+    "15m": 900, "15min": 900, "30m": 1800, "30min": 1800,
+    "1h": 3600, "1H": 3600, "4h": 14400, "4H": 14400,
+    "1D": 86400, "1d": 86400, "1W": 604800, "1w": 604800,
+    "1M": 2592000,
+}
+
 
 def _connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -33,69 +64,193 @@ def _connect():
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
+
 def _td_key() -> str:
     return os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
 
-def init_db():
-    with _connect() as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
+
+def _expiry_timestamp(signal_ts: int, tf: str) -> int:
+    """Return the signal expiry; monthly expiry uses a calendar month, not 30 days."""
+    if tf == "1M":
+        start = dt.datetime.fromtimestamp(signal_ts, tz=dt.timezone.utc)
+        month = start.month % 12 + 1
+        year = start.year + (1 if start.month == 12 else 0)
+        day = min(start.day, calendar.monthrange(year, month)[1])
+        return int(start.replace(year=year, month=month, day=day).timestamp())
+    return signal_ts + TF_SECONDS.get(tf, 300)
+
+
+def _interval_end(start: dt.datetime, tf: str) -> dt.datetime:
+    if tf == "1M":
+        month = start.month % 12 + 1
+        year = start.year + (1 if start.month == 12 else 0)
+        day = min(start.day, calendar.monthrange(year, month)[1])
+        return start.replace(year=year, month=month, day=day)
+    return start + dt.timedelta(seconds=TF_SECONDS.get(tf, 300))
+
+
+def _select_expiry_candle(values: list[dict], expiry_ts: int, now_ts: int, tf: str) -> float:
+    """Select the completed OHLC candle containing expiry; never substitute a live tick."""
+    expiry = dt.datetime.fromtimestamp(expiry_ts, tz=dt.timezone.utc)
+    now = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc)
+    candidates = []
+    for candle in values:
+        try:
+            raw = str(candle["datetime"]).replace("Z", "+00:00")
+            start = dt.datetime.fromisoformat(raw)
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=dt.timezone.utc)
+            else:
+                start = start.astimezone(dt.timezone.utc)
+            end = _interval_end(start, tf)
+            if start <= expiry < end and end <= now:
+                close = float(candle["close"])
+                if close > 0:
+                    candidates.append((start, close))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    if not candidates:
+        return 0.0
+    return max(candidates, key=lambda item: item[0])[1]
+
 
 def _fetch_td_live_price(symbol: str) -> float:
+    """Fetch a tick price for the entry only; exit evaluation uses completed candles."""
     key = _td_key()
     if not key:
         logging.warning("TD_API_KEY missing; signal cannot be evaluated")
         return 0.0
     sym = symbol.upper().strip()
-    if sym == "XAUUSD": sym = "XAU/USD"
+    if sym == "XAUUSD":
+        sym = "XAU/USD"
     url = "https://api.twelvedata.com/price?" + urllib.parse.urlencode({"symbol": sym, "apikey": key})
-    req = urllib.request.Request(url, headers={"User-Agent":"TradingBot/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return float(data["price"]) if data.get("price") is not None else 0.0
     except Exception as exc:
-        logging.warning("Twelve Data price fetch failed for %s: %s", symbol, exc)
+        logging.warning("Twelve Data entry price fetch failed for %s: %s", symbol, exc)
         return 0.0
 
-def _evaluate_after_expiry(row_id: int, symbol: str, direction: str, entry_price: float, wait_sec: int):
-    if wait_sec > 0: time.sleep(wait_sec + 2)
-    exit_price = _fetch_td_live_price(symbol)
-    if exit_price <= 0 or entry_price <= 0: result = "NO_DATA"
-    elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price): result = "WIN"
-    elif exit_price == entry_price: result = "TIE"
-    else: result = "LOSS"
+
+def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
+    key = _td_key()
+    interval = TF_INTERVALS.get(tf)
+    if not key or not interval:
+        logging.warning("Missing Twelve Data key or unsupported timeframe %s", tf)
+        return 0.0
+    sym = symbol.upper().strip()
+    if sym == "XAUUSD":
+        sym = "XAU/USD"
+    end_date = dt.datetime.fromtimestamp(expiry_ts, tz=dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    params = {
+        "symbol": sym,
+        "interval": interval,
+        "outputsize": 10,
+        "end_date": end_date,
+        "timezone": "UTC",
+        "apikey": key,
+    }
+    url = "https://api.twelvedata.com/time_series?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        values = data.get("values") if isinstance(data, dict) else None
+        if not isinstance(values, list):
+            logging.warning("Twelve Data returned no candle values for %s %s: %s", sym, tf, data.get("message", "unknown response"))
+            return 0.0
+        return _select_expiry_candle(values, expiry_ts, int(time.time()), tf)
+    except Exception as exc:
+        logging.warning("Twelve Data expiry candle fetch failed for %s %s: %s", symbol, tf, exc)
+        return 0.0
+
+
+def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
+    # Wait through the expiry candle so its close is final, rather than comparing a later live tick.
+    extra = TF_SECONDS.get(tf, 300)
+    if tf == "1M":
+        extra = 32 * 86400
+    wait = max(0, expiry_ts + extra + 3 - int(time.time()))
+    if wait:
+        time.sleep(wait)
+    exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
+    if exit_price <= 0 or entry_price <= 0:
+        result = "NO_DATA"
+    elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price):
+        result = "WIN"
+    elif exit_price == entry_price:
+        result = "TIE"
+    else:
+        result = "LOSS"
     try:
         with _connect() as conn:
-            conn.execute("UPDATE signals SET exit_price=?, result=? WHERE id=? AND result='PENDING'", (exit_price, result, row_id))
+            conn.execute(
+                "UPDATE signals SET exit_price=?, result=? WHERE id=? AND result='PENDING'",
+                (exit_price if exit_price > 0 else None, result, row_id),
+            )
         logging.info("Signal #%s %s %s -> %s", row_id, symbol, direction, result)
     except Exception:
         logging.exception("Could not update signal #%s", row_id)
 
+
+def init_db():
+    with _connect() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
+
+
 def resume_pending_signals():
     init_db()
     with _connect() as conn:
-        rows = conn.execute("SELECT id,ts,symbol,tf,direction,entry_price FROM signals WHERE result='PENDING'").fetchall()
+        rows = conn.execute(
+            "SELECT id,ts,symbol,tf,direction,entry_price FROM signals WHERE result='PENDING'"
+        ).fetchall()
     now = int(time.time())
     for row_id, ts, symbol, tf, direction, entry in rows:
-        wait = max(0, int(ts + TF_SECONDS.get(tf, 300) - now))
-        threading.Thread(target=_evaluate_after_expiry, args=(row_id,symbol,direction,entry,wait), daemon=True).start()
+        expiry = _expiry_timestamp(ts, tf)
+        threading.Thread(
+            target=_evaluate_after_expiry,
+            args=(row_id, symbol, tf, direction, entry, expiry),
+            daemon=True,
+        ).start()
+
 
 def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = ""):
     tf = tf if tf == "1M" else str(tf).lower()
     direction = str(direction).upper()
-    if direction not in ("CALL", "PUT"): return
-    init_db(); now = int(time.time()); duration = TF_SECONDS.get(tf, 300)
+    if direction not in ("CALL", "PUT"):
+        return
+    init_db()
+    now = int(time.time())
+    duration = TF_SECONDS.get(tf, 300)
     with _connect() as conn:
-        duplicate = conn.execute("SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1", (bot,symbol,tf,direction,now-int(duration*0.85))).fetchone()
-        if duplicate: return
+        duplicate = conn.execute(
+            "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
+            (bot, symbol, tf, direction, now - int(duration * 0.85)),
+        ).fetchone()
+    if duplicate:
+        return
     entry = _fetch_td_live_price(symbol)
     if entry <= 0:
-        logging.warning("Skipping %s: no valid entry price", symbol); return
+        logging.warning("Skipping %s: no valid entry price", symbol)
+        return
+    expiry = _expiry_timestamp(now, tf)
     with _connect() as conn:
-        cur = conn.execute("INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason) VALUES(?,?,?,?,?,?,?,?)", (now,bot,symbol,tf,direction,entry,"PENDING",str(reason)[:250]))
+        cur = conn.execute(
+            "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason) VALUES(?,?,?,?,?,?,?,?)",
+            (now, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250]),
+        )
         row_id = cur.lastrowid
-    threading.Thread(target=_evaluate_after_expiry, args=(row_id,symbol,direction,entry,duration), daemon=True).start()
+    threading.Thread(
+        target=_evaluate_after_expiry,
+        args=(row_id, symbol, tf, direction, entry, expiry),
+        daemon=True,
+    ).start()
+
 
 resume_pending_signals()
