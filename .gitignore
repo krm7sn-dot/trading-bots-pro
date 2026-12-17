@@ -2,6 +2,15 @@
 *.db
 *.sqlite3
 *.json
-*env*
+
+# Secrets and local environment files
 .env
+.env.*
+!.env.example
+!.env.template
+
+# Python artifacts
 __pycache__/
+*.py[cod]
+.venv/
+venv/
