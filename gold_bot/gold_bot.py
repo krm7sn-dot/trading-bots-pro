@@ -3,6 +3,7 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from signal_tracker import record_signal
 import sys
+import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from triple_indicators import evaluate_triple_filter
 from ai_validator import verify_signal_with_gemini
