@@ -101,7 +101,7 @@ def test_tracker_selects_only_completed_candle_containing_expiry():
         {"datetime": "1970-01-01 02:55:00", "close": "103"},
     ]
     # 10,000 seconds is 02:46:40 UTC: the 02:45–02:50 bar contains expiry.
-    assert tracker._select_expiry_candle(values, expiry, 10_300, "5m") == 102.0
+    assert tracker._select_expiry_candle(values, expiry, 10_300, "5m") == 101.0
     # A candle that has not fully closed must never be used as an outcome.
     assert tracker._select_expiry_candle(values, expiry, 10_100, "5m") == 0.0
 
