@@ -77,6 +77,9 @@ def test_gitignore_keeps_env_templates_trackable():
     rules = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert ".env" in rules
     assert ".env.*" in rules
+    assert "*.json" not in rules
+    assert "gold_bot/stickers.json" in rules
+    assert "qawi_bot/otc_closes.json" in rules
     assert "!.env.example" in rules
     assert "!.env.template" in rules
 
