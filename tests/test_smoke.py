@@ -9,7 +9,7 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 
-def test_validators_fail_closed():
+def test_local_validators_accept_only_supported_directions():
     for bot in ("gold_bot", "qawi_bot"):
         mod = load(f"{bot}_validator", ROOT / bot / "ai_validator.py")
         assert mod.verify_signal_with_gemini("XAU/USD", "5m", "CALL", "") == "CALL"
