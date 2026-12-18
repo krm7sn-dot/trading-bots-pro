@@ -343,3 +343,48 @@ def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatc
             ).fetchone()
         assert len(calls) == 1, (bot, calls)
         assert row == (101.0, "WIN"), (bot, row)
+
+
+def test_entry_timestamp_tracks_quote_receipt_and_signal_decision_for_both_bots(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_entry_timestamp_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-entry-time.sqlite3")
+        clock = [1000]
+        monkeypatch.setattr(tracker.time, "time", lambda: clock[0])
+
+        def delayed_quote(symbol):
+            clock[0] += 7
+            return 2300.25
+
+        monkeypatch.setattr(tracker, "_fetch_td_live_price", delayed_quote)
+        monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+        tracker.record_signal("TestBot", "TEST/USD", "5m", "CALL", "test", 990)
+
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT ts, decision_ts, entry_price FROM signals"
+            ).fetchone()
+        assert row == (1007, 990, 2300.25), (bot, row)
+
+
+def test_existing_signal_databases_migrate_decision_timestamp(tmp_path, monkeypatch):
+    import sqlite3
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_entry_migration_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        db_path = tmp_path / f"{bot}-legacy.sqlite3"
+        monkeypatch.setattr(tracker, "DB_PATH", db_path)
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "CREATE TABLE signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT)"
+            )
+        tracker.init_db()
+        with tracker._connect() as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
+        assert "decision_ts" in columns, bot
