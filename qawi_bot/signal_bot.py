@@ -530,7 +530,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         try:
             await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
         except Exception as exc:
-            logging.warning("Signal media send failed: %s", exc)
+            logging.warning("Signal media send failed (%s)", type(exc).__name__)
     await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
     await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
 
@@ -583,7 +583,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
             try:
                 await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
             except Exception as exc:
-                logging.warning("Signal media send failed: %s", exc)
+                logging.warning("Signal media send failed (%s)", type(exc).__name__)
         await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
         return
 
