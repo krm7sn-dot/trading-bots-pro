@@ -90,7 +90,7 @@ def _interval_end(start: dt.datetime, tf: str) -> dt.datetime:
 
 
 def _select_expiry_candle(values: list[dict], expiry_ts: int, now_ts: int, tf: str) -> float:
-    """Select the completed OHLC candle containing expiry; never substitute a live tick."""
+    """Use the latest completed 1-minute close at/before expiry, never future data."""
     expiry = dt.datetime.fromtimestamp(expiry_ts, tz=dt.timezone.utc)
     now = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc)
     candidates = []
@@ -102,11 +102,15 @@ def _select_expiry_candle(values: list[dict], expiry_ts: int, now_ts: int, tf: s
                 start = start.replace(tzinfo=dt.timezone.utc)
             else:
                 start = start.astimezone(dt.timezone.utc)
-            end = _interval_end(start, tf)
-            if start <= expiry < end and end <= now:
+            end = _interval_end(start, "1m")
+            # Never use a bar that closes after the requested expiry. Reject stale
+            # data (weekends, market closures, or API gaps) rather than inventing
+            # an outcome from an old price.
+            age_seconds = (expiry - end).total_seconds()
+            if end <= expiry and end <= now and 0 <= age_seconds <= 120:
                 close = float(candle["close"])
                 if close > 0:
-                    candidates.append((start, close))
+                    candidates.append((end, close))
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     if not candidates:
@@ -136,8 +140,9 @@ def _fetch_td_live_price(symbol: str) -> float:
 
 def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
     key = _td_key()
-    interval = TF_INTERVALS.get(tf)
-    if not key or not interval:
+    # One-minute data limits the expiry-price approximation to at most one bar.
+    interval = "1min"
+    if not key:
         logging.warning("Missing Twelve Data key or unsupported timeframe %s", tf)
         return 0.0
     sym = symbol.upper().strip()
@@ -168,11 +173,9 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
 
 
 def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
-    # Wait through the expiry candle so its close is final, rather than comparing a later live tick.
-    extra = TF_SECONDS.get(tf, 300)
-    if tf == "1M":
-        extra = 32 * 86400
-    wait = max(0, expiry_ts + extra + 3 - int(time.time()))
+    # Wait for the first completed minute after expiry to be published. The
+    # evaluator still selects only a minute bar whose close is <= expiry.
+    wait = max(0, expiry_ts + 63 - int(time.time()))
     if wait:
         time.sleep(wait)
     exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
