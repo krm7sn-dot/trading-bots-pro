@@ -1,4 +1,6 @@
 import calendar
+import concurrent.futures
+import heapq
 import datetime as dt
 import json
 import logging
@@ -276,6 +278,81 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
         return
 
 
+
+# A single due-time scheduler and a bounded worker pool replace one sleeping
+# thread per pending signal. Delayed signals therefore consume queue entries,
+# not worker threads.
+_MAX_EVALUATION_WORKERS = 4
+_scheduler_condition = threading.Condition()
+_scheduler_heap = []
+_scheduler_ids = set()
+_scheduler_sequence = 0
+_scheduler_executor = None
+_scheduler_thread = None
+
+
+def _forget_scheduled_signal(row_id: int):
+    with _scheduler_condition:
+        _scheduler_ids.discard(row_id)
+        _scheduler_condition.notify()
+
+
+def _scheduler_loop():
+    while True:
+        with _scheduler_condition:
+            while not _scheduler_heap:
+                _scheduler_condition.wait()
+            due_ts, _, row_id, args = _scheduler_heap[0]
+            delay = due_ts - time.time()
+            if delay > 0:
+                _scheduler_condition.wait(timeout=delay)
+                continue
+            heapq.heappop(_scheduler_heap)
+            executor = _scheduler_executor
+        try:
+            future = executor.submit(_evaluate_after_expiry, *args)
+            future.add_done_callback(
+                lambda _future, signal_id=row_id: _forget_scheduled_signal(signal_id)
+            )
+        except Exception as exc:
+            logging.error(
+                "Could not dispatch evaluation for signal #%s (%s)",
+                row_id, type(exc).__name__,
+            )
+            _forget_scheduled_signal(row_id)
+
+
+def _schedule_evaluation(
+    row_id: int, symbol: str, tf: str, direction: str,
+    entry_price: float, expiry_ts: int,
+) -> bool:
+    """Queue one evaluation without creating a thread per signal."""
+    global _scheduler_sequence, _scheduler_executor, _scheduler_thread
+    args = (row_id, symbol, tf, direction, entry_price, expiry_ts)
+    with _scheduler_condition:
+        if row_id in _scheduler_ids:
+            return False
+        _scheduler_ids.add(row_id)
+        _scheduler_sequence += 1
+        heapq.heappush(
+            _scheduler_heap,
+            (max(time.time(), expiry_ts + 63), _scheduler_sequence, row_id, args),
+        )
+        if _scheduler_executor is None:
+            _scheduler_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=_MAX_EVALUATION_WORKERS,
+                thread_name_prefix="signal-eval",
+            )
+        if _scheduler_thread is None or not _scheduler_thread.is_alive():
+            _scheduler_thread = threading.Thread(
+                target=_scheduler_loop,
+                name="signal-scheduler",
+                daemon=True,
+            )
+            _scheduler_thread.start()
+        _scheduler_condition.notify()
+    return True
+
 def init_db():
     with _connect() as conn:
         conn.execute(
@@ -297,11 +374,7 @@ def resume_pending_signals():
         ).fetchall()
     for row_id, ts, symbol, tf, direction, entry in rows:
         expiry = _expiry_timestamp(ts, tf)
-        threading.Thread(
-            target=_evaluate_after_expiry,
-            args=(row_id, symbol, tf, direction, entry, expiry),
-            daemon=True,
-        ).start()
+        _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
 
 
 def record_signal(
@@ -340,11 +413,7 @@ def record_signal(
             (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
         )
         row_id = cur.lastrowid
-    threading.Thread(
-        target=_evaluate_after_expiry,
-        args=(row_id, symbol, tf, direction, entry, expiry),
-        daemon=True,
-    ).start()
+    _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
 
 
 if os.environ.get("TRADING_BOTS_DISABLE_TRACKER_RESUME") != "1":
