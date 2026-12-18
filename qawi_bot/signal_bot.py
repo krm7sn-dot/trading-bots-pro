@@ -398,7 +398,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note)
+            bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note, int(time.time()))
     except Exception:
         # Do not echo request exceptions: provider URLs may contain API credentials.
         logging.exception("Twelve Data signal request failed")
@@ -498,7 +498,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if direction in ("CALL", "PUT"):
         direction = await asyncio.to_thread(verify_signal_with_gemini, best_pair, "1min", direction, note)
     if direction in ("CALL", "PUT"):
-        bg(record_signal, "Marshal.Bot_OCR", best_pair, "1min", direction, note)
+        bg(record_signal, "Marshal.Bot_OCR", best_pair, "1min", direction, note, int(time.time()))
     await update.message.reply_text(
         f"الأزواج الحقيقية المقروءة: {summary}\n"
         f"الاختيار الأعلى عائداً: {best_pair}"
@@ -556,7 +556,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, tf, direction, note)
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Marshal.Bot", pair, tf, direction, note)
+            bg(record_signal, "Marshal.Bot", pair, tf, direction, note, int(time.time()))
         sid = stickers.get(direction, "")
         kb = timeframes_reply_keyboard(pair)
         if direction in ("CALL", "PUT", "WAIT") and sid:
