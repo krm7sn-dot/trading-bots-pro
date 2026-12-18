@@ -358,6 +358,9 @@ def init_db():
         conn.execute(
             "CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT, decision_ts INTEGER)"
         )
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
+        if "decision_ts" not in columns:
+            conn.execute("ALTER TABLE signals ADD COLUMN decision_ts INTEGER")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS signal_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -444,9 +447,6 @@ def init_db():
                      AND e.event_type = 'LEGACY_SNAPSHOT'
                )"""
         )
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
-        if "decision_ts" not in columns:
-            conn.execute("ALTER TABLE signals ADD COLUMN decision_ts INTEGER")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
         conn.execute("CREATE TABLE IF NOT EXISTS signal_evaluation_claims (signal_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, lease_until INTEGER NOT NULL)")
