@@ -55,6 +55,7 @@ PAIRS = [
     "EUR/CAD", "EUR/CHF",
 ]
 DEFAULT_PAIR = "EUR/USD"
+SUPPORTED_PAIRS = [DEFAULT_PAIR, *PAIRS]
 TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
 ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
 
@@ -292,28 +293,17 @@ PAIR_LABELS = {
 
 def main_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💱 العملات (28 زوج فوركس)", callback_data="menu:forex")],
+        [InlineKeyboardButton(f"💱 العملات ({len(SUPPORTED_PAIRS)} زوج فوركس)", callback_data="menu:forex")],
             ])
 
 def pairs_keyboard() -> InlineKeyboardMarkup:
-    ordered_28 = [
-        "EUR/USD", "USD/JPY", "GBP/USD",
-        "AUD/USD", "USD/CAD", "USD/CHF",
-        "NZD/USD", "EUR/JPY", "EUR/GBP",
-        "EUR/AUD", "EUR/NZD", "EUR/CAD",
-        "EUR/CHF", "GBP/JPY", "GBP/AUD",
-        "GBP/NZD", "GBP/CAD", "GBP/CHF",
-        "AUD/JPY", "AUD/NZD", "AUD/CAD",
-        "AUD/CHF", "NZD/JPY", "NZD/CAD",
-        "NZD/CHF", "CAD/JPY", "CAD/CHF",
-        "CHF/JPY",
-    ]
+    ordered_pairs = SUPPORTED_PAIRS
     rows = [
         [
             InlineKeyboardButton(PAIR_LABELS[pr], callback_data=f"pair:{pr}")
-            for pr in ordered_28[i : i + 3]
+            for pr in ordered_pairs[i : i + 3]
         ]
-        for i in range(0, len(ordered_28), 3)
+        for i in range(0, len(ordered_pairs), 3)
     ]
     rows.append([InlineKeyboardButton("⬅️ القائمة الرئيسية", callback_data="menu:pairs")])
     return InlineKeyboardMarkup(rows)
@@ -339,7 +329,7 @@ def timeframe_keyboard(pair: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 def pairs_reply_keyboard() -> ReplyKeyboardMarkup:
-    all_pairs = ["EUR/USD"] + [x for x in PAIRS if x != "EUR/USD"]
+    all_pairs = SUPPORTED_PAIRS
     short_pairs = [x.replace("/", "") for x in all_pairs]
     rows = [short_pairs[i:i+4] for i in range(0, len(short_pairs), 4)]
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
@@ -580,7 +570,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text("💱 اختر زوج العملات:", reply_markup=pairs_reply_keyboard())
         return
     upper_txt = txt.upper().replace(" ", "").replace("⚡", "")
-    all_valid_pairs = ["EUR/USD"] + [x for x in PAIRS if x != "EUR/USD"]
+    all_valid_pairs = SUPPORTED_PAIRS
     pair_map = {x.replace("/", ""): x for x in all_valid_pairs}
     pair_map.update({x: x for x in all_valid_pairs})
     if upper_txt in pair_map:
