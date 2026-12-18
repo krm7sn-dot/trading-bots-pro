@@ -419,9 +419,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note, int(time.time()))
-    except Exception:
-        # Do not echo request exceptions: provider URLs may contain API credentials.
-        logging.exception("Twelve Data signal request failed")
+    except Exception as exc:
+        # Never log exception text or traceback: provider URLs may contain API credentials.
+        logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)
         await query.message.reply_text("تعذر الاتصال بمصدر بيانات السوق حالياً. حاول بعد قليل.")
         return
 
@@ -432,7 +432,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
         except Exception as exc:
-            logging.warning("Signal media send failed: %s", exc)
+            logging.warning("Signal media send failed (%s)", type(exc).__name__)
     await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
     await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
 
@@ -501,7 +501,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await tg_file.download_to_drive(tmp_path)
         best_pair, best_payout, all_real = pick_best_pair_from_image(tmp_path)
     except Exception as exc:
-        await update.message.reply_text(f"تعذر قراءة الصورة: {exc}")
+        await update.message.reply_text("تعذر تنزيل الصورة أو تحليلها. حاول بصورة أخرى.")
         return
     finally:
         Path(tmp_path).unlink(missing_ok=True)
@@ -530,7 +530,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         try:
             await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
         except Exception as exc:
-            logging.warning("Signal media send failed: %s", exc)
+            logging.warning("Signal media send failed (%s)", type(exc).__name__)
     await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
     await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
 
@@ -583,7 +583,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
             try:
                 await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
             except Exception as exc:
-                logging.warning("Signal media send failed: %s", exc)
+                logging.warning("Signal media send failed (%s)", type(exc).__name__)
         await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
         return
 

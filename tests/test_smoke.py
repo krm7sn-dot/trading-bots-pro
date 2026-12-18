@@ -928,3 +928,45 @@ def test_forex_engine_has_independent_api_and_requires_62_ltf_candles():
     enough_result = enough_ltf.evaluate_forex()
     assert enough_result["signal"] == "WAIT"
     assert any("H4" in note for note in enough_result.get("notes", []))
+
+def test_tracker_network_errors_never_log_api_keys(monkeypatch, caplog, tmp_path):
+    import logging
+    import urllib.error
+
+    secret = "test-api-key-must-not-appear"
+    monkeypatch.setenv("TD_API_KEY", secret)
+
+    def fail_request(request, timeout):
+        raise urllib.error.URLError(
+            f"https://api.twelvedata.com/price?apikey={secret}"
+        )
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_redacted_log_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        monkeypatch.setattr(tracker.urllib.request, "urlopen", fail_request)
+        with caplog.at_level(logging.WARNING):
+            assert tracker._fetch_td_live_price("EUR/USD") == 0.0
+            assert tracker._fetch_td_expiry_close(
+                "EUR/USD", "5m", 1_800_000_000
+            ) == 0.0
+
+    assert secret not in caplog.text
+    assert "URLError" in caplog.text
+
+def test_bot_network_failures_do_not_echo_exception_details():
+    gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
+    forex = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+
+    assert 'logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)' in forex
+    assert 'logging.exception("Twelve Data signal request failed")' not in forex
+    assert 'logging.warning("Signal media send failed: %s", exc)' not in forex
+    assert 'تعذر تنزيل الصورة أو تحليلها. حاول بصورة أخرى.' in forex
+
+    assert 'logging.warning("Could not send signal image (%s)", type(exc).__name__)' in gold
+    assert 'logging.warning("Could not send signal sticker (%s)", type(exc).__name__)' in gold
+    assert "logging.error(f'Radar loop error: {e}')" not in gold
+    assert 'text=f"⚠️ {e}"' not in gold
+    assert 'تعذر جلب الأخبار حالياً. حاول بعد قليل.' in gold
