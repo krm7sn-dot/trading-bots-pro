@@ -1224,3 +1224,16 @@ def test_risk_engine_blocks_future_candles_and_formats_cost_report():
         assert "تكلفة السبريد" in formatted
         assert "العمولات" in formatted
         assert "أقصى تراجع تقديري" in formatted
+
+
+def test_risk_engine_fails_closed_on_malformed_environment_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("RISK_MAX_DAILY_DRAWDOWN_PCT", "not-a-number")
+    monkeypatch.setenv("RISK_COSTS_JSON", "{}")
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_bad_env", ROOT / bot / "risk_engine.py")
+        result = risk.evaluate_daily_risk(
+            tmp_path / f"{bot}-missing.sqlite3",
+            ("Zaqora Gold" if bot == "gold_bot" else "Zaqora FX",),
+        )
+        assert result["allowed"] is False
+        assert "Risk data/configuration unavailable" in result["reason"]
