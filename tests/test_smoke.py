@@ -242,3 +242,103 @@ def test_sensitive_telegram_handlers_require_admin_guard():
             assert isinstance(first_check, ast.UnaryOp) and isinstance(first_check.op, ast.Not), (bot, name)
             call = first_check.operand
             assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "is_admin", (bot, name)
+
+
+def test_pending_evaluation_claim_is_exclusive_and_recovers_after_restart(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_claim_test", ROOT / bot / "signal_tracker.py")
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-claims.sqlite3")
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (1000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cursor.lastrowid
+
+        clock = [5000]
+        monkeypatch.setattr(tracker.time, "time", lambda: clock[0])
+        barrier = Barrier(2)
+
+        def claim_together():
+            barrier.wait(timeout=5)
+            return tracker._claim_evaluation(row_id)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: claim_together(), range(2)))
+
+        owners = [item[0] for item in results if item[0] is not None]
+        waiting = [item for item in results if item[0] is None and not item[2]]
+        assert len(owners) == 1, (bot, results)
+        assert len(waiting) == 1, (bot, results)
+
+        # Simulate a process crash: after the lease expires, a restarted worker
+        # can take ownership. The old owner cannot commit over the new owner.
+        clock[0] += tracker._EVALUATION_LEASE_SECONDS + 1
+        new_owner, _, done = tracker._claim_evaluation(row_id)
+        assert new_owner and new_owner != owners[0]
+        assert not done
+        assert tracker._complete_evaluation(row_id, owners[0], 101.0, "WIN") is False
+        assert tracker._complete_evaluation(row_id, new_owner, 101.0, "WIN") is True
+
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
+            ).fetchone()
+            claim = conn.execute(
+                "SELECT 1 FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)
+            ).fetchone()
+        assert row == (101.0, "WIN"), (bot, row)
+        assert claim is None, bot
+
+
+def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time as real_time
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_worker_race_test", ROOT / bot / "signal_tracker.py")
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-worker-race.sqlite3")
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (1000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cursor.lastrowid
+
+        calls = []
+        calls_lock = threading.Lock()
+
+        def fetch_once(symbol, tf, expiry):
+            with calls_lock:
+                calls.append((symbol, tf, expiry))
+            real_time.sleep(0.05)
+            return 101.0
+
+        monkeypatch.setattr(tracker, "_fetch_td_expiry_close", fetch_once)
+        monkeypatch.setattr(tracker.time, "sleep", lambda seconds: real_time.sleep(0.01))
+        expiry = 1000 + tracker.TF_SECONDS["5m"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(
+                    tracker._evaluate_after_expiry,
+                    row_id, "TEST", "5m", "CALL", 100.0, expiry
+                )
+                for _ in range(2)
+            ]
+            for future in futures:
+                future.result(timeout=5)
+
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
+            ).fetchone()
+        assert len(calls) == 1, (bot, calls)
+        assert row == (101.0, "WIN"), (bot, row)
