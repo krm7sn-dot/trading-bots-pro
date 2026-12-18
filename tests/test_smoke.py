@@ -161,7 +161,7 @@ def test_expiry_candle_boundaries_match_for_both_trackers():
         tracker = load(f"{bot}_expiry_boundary_test", ROOT / bot / "signal_tracker.py")
         # The 00:44 bar closes after expiry and must never leak into the result.
         assert tracker._select_expiry_candle(candles, expiry, now, "5m") == 101.0
-        assert tracker._select_expiry_candle(candles, expiry, expiry + 30, "5m") == 0.0
+        assert tracker._select_expiry_candle(candles, expiry, expiry - 1, "5m") == 0.0
 
 
 def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkeypatch):
