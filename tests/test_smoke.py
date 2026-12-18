@@ -1239,3 +1239,27 @@ def test_risk_engine_fails_closed_on_malformed_environment_limits(tmp_path, monk
         )
         assert result["allowed"] is False
         assert "Risk data/configuration unavailable" in result["reason"]
+
+
+def test_forex_menu_only_exposes_risk_supported_pairs():
+    import ast
+
+    source = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    assignments = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in {"PAIRS", "DEFAULT_PAIR", "PAIR_LABELS"}:
+                    assignments[target.id] = ast.literal_eval(node.value)
+
+    supported = [assignments["DEFAULT_PAIR"], *assignments["PAIRS"]]
+    assert len(supported) == 19
+    assert len(supported) == len(set(supported))
+    assert set(supported).issubset(assignments["PAIR_LABELS"])
+    assert "SUPPORTED_PAIRS = [DEFAULT_PAIR, *PAIRS]" in source
+    assert 'len(SUPPORTED_PAIRS)' in source
+    assert "ordered_pairs = SUPPORTED_PAIRS" in source
+    assert "ordered_28" not in source
+    assert "all_pairs = SUPPORTED_PAIRS" in source
+    assert "all_valid_pairs = SUPPORTED_PAIRS" in source
