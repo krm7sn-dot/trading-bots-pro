@@ -238,8 +238,11 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
 def init_db():
     with _connect() as conn:
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT)"
+            "CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT, decision_ts INTEGER)"
         )
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
+        if "decision_ts" not in columns:
+            conn.execute("ALTER TABLE signals ADD COLUMN decision_ts INTEGER")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
         conn.execute("CREATE TABLE IF NOT EXISTS signal_evaluation_claims (signal_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, lease_until INTEGER NOT NULL)")
@@ -261,35 +264,40 @@ def resume_pending_signals():
         ).start()
 
 
-def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = ""):
+def record_signal(
+    bot: str, symbol: str, tf: str, direction: str, reason: str = "",
+    signal_ts: int | None = None,
+):
+    """Record the quote-received time separately from when the signal was confirmed."""
     tf = tf if tf == "1M" else str(tf).lower()
     direction = str(direction).upper()
     if direction not in ("CALL", "PUT"):
         return
+    # Capture decision time before any blocking provider request. Callers pass
+    # the timestamp at the point the final direction is confirmed.
+    decision_ts = int(signal_ts if signal_ts is not None else time.time())
     init_db()
-    now = int(time.time())
     duration = TF_SECONDS.get(tf, 300)
-    # Fetch outside the write transaction to avoid holding the database lock
-    # during network I/O. The authoritative duplicate check runs atomically below.
+    # Fetch outside the write transaction; timestamp immediately after the quote
+    # response is received so expiry is anchored to the recorded entry quote.
     entry = _fetch_td_live_price(symbol)
+    entry_ts = int(time.time())
     if entry <= 0:
         logging.warning("Skipping %s: no valid entry price", symbol)
         return
-    # Serialize the duplicate check and insert. Concurrent signal requests can
-    # otherwise both pass the earlier read and create duplicate rows.
-    now = int(time.time())
-    expiry = _expiry_timestamp(now, tf)
+    # Serialize duplicate detection and insertion atomically.
+    expiry = _expiry_timestamp(entry_ts, tf)
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         duplicate = conn.execute(
             "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
-            (bot, symbol, tf, direction, now - int(duration * 0.85)),
+            (bot, symbol, tf, direction, entry_ts - int(duration * 0.85)),
         ).fetchone()
         if duplicate:
             return
         cur = conn.execute(
-            "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason) VALUES(?,?,?,?,?,?,?,?)",
-            (now, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250]),
+            "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason,decision_ts) VALUES(?,?,?,?,?,?,?,?,?)",
+            (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
         )
         row_id = cur.lastrowid
     threading.Thread(
