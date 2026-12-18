@@ -11,9 +11,8 @@ import json
 import os
 import sqlite3
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-BAGHDAD = ZoneInfo("Asia/Baghdad")
+BAGHDAD = dt.timezone(dt.timedelta(hours=3))
 TF_SECONDS = {
     "1m": 60, "1min": 60, "5m": 300, "5min": 300,
     "15m": 900, "15min": 900, "30m": 1800, "30min": 1800,
@@ -104,7 +103,7 @@ def calculate_daily_risk(
         spread_total += spread_pct
         commission_total += commission_pct
         net_total += net
-        equity *= max(0.0, 1.0 + net / 100.0)
+        equity = max(0.0, equity + net / 100.0)
         peak = max(peak, equity)
         drawdown = (equity / peak - 1.0) * 100.0 if peak else -100.0
         max_drawdown = min(max_drawdown, drawdown)
