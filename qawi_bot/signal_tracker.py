@@ -228,19 +228,24 @@ def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = 
     init_db()
     now = int(time.time())
     duration = TF_SECONDS.get(tf, 300)
-    with _connect() as conn:
-        duplicate = conn.execute(
-            "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
-            (bot, symbol, tf, direction, now - int(duration * 0.85)),
-        ).fetchone()
-    if duplicate:
-        return
+    # Fetch outside the write transaction to avoid holding the database lock
+    # during network I/O. The authoritative duplicate check runs atomically below.
     entry = _fetch_td_live_price(symbol)
     if entry <= 0:
         logging.warning("Skipping %s: no valid entry price", symbol)
         return
+    # Serialize the duplicate check and insert. Concurrent signal requests can
+    # otherwise both pass the earlier read and create duplicate rows.
+    now = int(time.time())
     expiry = _expiry_timestamp(now, tf)
     with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        duplicate = conn.execute(
+            "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
+            (bot, symbol, tf, direction, now - int(duration * 0.85)),
+        ).fetchone()
+        if duplicate:
+            return
         cur = conn.execute(
             "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason) VALUES(?,?,?,?,?,?,?,?)",
             (now, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250]),
