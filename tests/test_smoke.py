@@ -205,3 +205,33 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
                 ).fetchone()
             assert row[1] == expected, (bot, direction, entry, exit_price, row)
             assert row[0] == (exit_price if exit_price > 0 else None)
+
+
+def test_sensitive_telegram_handlers_require_admin_guard():
+    import ast
+
+    protected = {
+        "gold_bot": (
+            "start", "on_button", "save_custom_media", "stats_cmd",
+        ),
+        "qawi_bot": (
+            "start", "on_button", "save_sticker", "scan_pairs_photo",
+            "receive_otc_closes", "stats_cmd",
+        ),
+    }
+    for bot, function_names in protected.items():
+        path = ROOT / bot / ("gold_bot.py" if bot == "gold_bot" else "signal_bot.py")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions = {
+            node.name: node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        for name in function_names:
+            node = functions[name]
+            assert node.body and isinstance(node.body[0], ast.If), (bot, name)
+            test = node.body[0].test
+            first_check = test.values[0] if isinstance(test, ast.BoolOp) else test
+            assert isinstance(first_check, ast.UnaryOp) and isinstance(first_check.op, ast.Not), (bot, name)
+            call = first_check.operand
+            assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "is_admin", (bot, name)
