@@ -272,14 +272,14 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
                 await bot.send_photo(chat_id=chat_id, photo=photo, read_timeout=30, write_timeout=30)
             sent_media = True
         except Exception as exc:
-            logging.warning("Could not send signal image: %s", exc)
+            logging.warning("Could not send signal image (%s)", type(exc).__name__)
     if not sent_media:
         st_id = pick_sticker(sig)
         if st_id:
             try:
                 await bot.send_sticker(chat_id=chat_id, sticker=st_id, read_timeout=30, write_timeout=30)
             except Exception as exc:
-                logging.warning("Could not send signal sticker: %s", exc)
+                logging.warning("Could not send signal sticker (%s)", type(exc).__name__)
     await bot.send_message(chat_id=chat_id, text=report, reply_markup=gold_reply_keyboard())
 
 PENDING_MEDIA = {}
@@ -303,7 +303,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 digest = await asyncio.to_thread(build_full_news_digest)
                 await context.bot.send_message(chat_id=cid, text=digest.replace("**", "").replace("`", ""), reply_markup=gold_reply_keyboard())
             except Exception as e:
-                await context.bot.send_message(chat_id=cid, text=f"⚠️ {e}", reply_markup=gold_reply_keyboard())
+                await context.bot.send_message(chat_id=cid, text="⚠️ تعذر جلب الأخبار حالياً. حاول بعد قليل.", reply_markup=gold_reply_keyboard())
             return
         if t == "🔔 رادار Killzones":
             if cid in SUBSCRIBERS:
@@ -384,7 +384,7 @@ async def auto_scanner_loop(app):
                     except Exception:
                         pass
         except Exception as e:
-            logging.error(f'Radar loop error: {e}')
+            logging.error("Radar loop error (%s)", type(e).__name__)
 
 async def post_init(app):
     asyncio.create_task(auto_scanner_loop(app))
@@ -420,7 +420,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             clean_digest = digest.replace("**", "").replace("`", "")
             await context.bot.send_message(chat_id=cid, text=clean_digest, reply_markup=gold_reply_keyboard())
         except Exception as e:
-            await context.bot.send_message(chat_id=cid, text=f"⚠️ تعذر جلب الأخبار حالياً: {e}", reply_markup=gold_reply_keyboard())
+            await context.bot.send_message(chat_id=cid, text="⚠️ تعذر جلب الأخبار حالياً. حاول بعد قليل.", reply_markup=gold_reply_keyboard())
         return
 
     if query.data == "toggle_radar":
