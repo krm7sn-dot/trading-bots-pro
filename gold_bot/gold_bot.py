@@ -302,7 +302,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if sig in ("CALL", "PUT"):
                 sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
             if sig in ("CALL", "PUT"):
-                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report)
+                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report, int(time.time()))
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -361,7 +361,7 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
-                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m)
+                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -424,7 +424,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
     if sig in ('CALL', 'PUT'):
-        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report)
+        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report, int(time.time()))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
