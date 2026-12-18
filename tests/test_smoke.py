@@ -1253,7 +1253,7 @@ def test_forex_menu_only_exposes_risk_supported_pairs():
                 if isinstance(target, ast.Name) and target.id in {"PAIRS", "DEFAULT_PAIR", "PAIR_LABELS"}:
                     assignments[target.id] = ast.literal_eval(node.value)
 
-    supported = [assignments["DEFAULT_PAIR"], *assignments["PAIRS"]]
+    supported = assignments["PAIRS"]
     assert len(supported) == 18
     assert assignments["DEFAULT_PAIR"] in assignments["PAIRS"]
     assert "EUR/JPY" not in supported
