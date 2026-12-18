@@ -928,3 +928,30 @@ def test_forex_engine_has_independent_api_and_requires_62_ltf_candles():
     enough_result = enough_ltf.evaluate_forex()
     assert enough_result["signal"] == "WAIT"
     assert any("H4" in note for note in enough_result.get("notes", []))
+
+def test_tracker_network_errors_never_log_api_keys(monkeypatch, caplog, tmp_path):
+    import logging
+    import urllib.error
+
+    secret = "test-api-key-must-not-appear"
+    monkeypatch.setenv("TD_API_KEY", secret)
+
+    def fail_request(request, timeout):
+        raise urllib.error.URLError(
+            f"https://api.twelvedata.com/price?apikey={secret}"
+        )
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_redacted_log_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        monkeypatch.setattr(tracker.urllib.request, "urlopen", fail_request)
+        with caplog.at_level(logging.WARNING):
+            assert tracker._fetch_td_live_price("EUR/USD") == 0.0
+            assert tracker._fetch_td_expiry_close(
+                "EUR/USD", "5m", 1_800_000_000
+            ) == 0.0
+
+    assert secret not in caplog.text
+    assert "URLError" in caplog.text
