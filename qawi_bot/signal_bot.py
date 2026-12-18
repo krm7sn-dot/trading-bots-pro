@@ -399,8 +399,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note)
-    except Exception as exc:
-        await query.message.reply_text(f"تعذر الاتصال بـ Twelve Data: {exc}")
+    except Exception:
+        # Do not echo request exceptions: provider URLs may contain API credentials.
+        logging.exception("Twelve Data signal request failed")
+        await query.message.reply_text("تعذر الاتصال بمصدر بيانات السوق حالياً. حاول بعد قليل.")
         return
 
     await query.message.reply_text(f"{timeframe} 🟢 {pair}")
