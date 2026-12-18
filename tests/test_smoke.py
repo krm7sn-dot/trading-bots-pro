@@ -38,6 +38,35 @@ def test_tracker_deduplicates_within_bot_only(tmp_path, monkeypatch):
         rows = conn.execute("SELECT bot, COUNT(*) FROM signals GROUP BY bot ORDER BY bot").fetchall()
     assert rows == [("Gold", 1), ("Qawi", 1)]
 
+def test_tracker_deduplicates_concurrent_requests_atomically(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    tracker = load("tracker_concurrent_test", ROOT / "gold_bot" / "signal_tracker.py")
+    monkeypatch.setattr(tracker, "DB_PATH", tmp_path / "concurrent.sqlite3")
+    tracker.init_db()
+    barrier = Barrier(2)
+
+    def fetch_price(symbol):
+        barrier.wait(timeout=5)
+        return 2300.0
+
+    monkeypatch.setattr(tracker, "_fetch_td_live_price", fetch_price)
+    monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(tracker.record_signal, "Gold", "XAU/USD", "5m", "CALL", "parallel")
+            for _ in range(2)
+        ]
+        for future in futures:
+            future.result(timeout=10)
+
+    with tracker._connect() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+    assert count == 1
+
+
 def test_analysis_engines_accept_ohlc_sample():
     candles = []
     price = 2300.0
