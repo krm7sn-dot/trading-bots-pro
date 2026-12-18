@@ -1254,10 +1254,12 @@ def test_forex_menu_only_exposes_risk_supported_pairs():
                     assignments[target.id] = ast.literal_eval(node.value)
 
     supported = [assignments["DEFAULT_PAIR"], *assignments["PAIRS"]]
-    assert len(supported) == 19
+    assert len(supported) == 18
+    assert assignments["DEFAULT_PAIR"] in assignments["PAIRS"]
+    assert "EUR/JPY" not in supported
     assert len(supported) == len(set(supported))
     assert set(supported).issubset(assignments["PAIR_LABELS"])
-    assert "SUPPORTED_PAIRS = [DEFAULT_PAIR, *PAIRS]" in source
+    assert "SUPPORTED_PAIRS = PAIRS" in source
     assert 'len(SUPPORTED_PAIRS)' in source
     assert "ordered_pairs = SUPPORTED_PAIRS" in source
     assert "ordered_28" not in source
