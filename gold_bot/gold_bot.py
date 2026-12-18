@@ -99,7 +99,9 @@ def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"), required_symbols=("XAU/USD",))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora Gold — حظر المخاطر: " + risk["reason"]
-    return direction, report + format_daily_risk_report(risk, "Zaqora Gold")
+    if "Zaqora Gold — ملخص المخاطر اليومي" not in report:
+        report += format_daily_risk_report(risk, "Zaqora Gold")
+    return direction, report
 SUBS_PATH = os.path.join(PROJECT_DIR, "subscribers.json")
 def load_subs() -> set:
     try:
