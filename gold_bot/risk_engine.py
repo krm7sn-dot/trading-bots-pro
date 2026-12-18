@@ -139,6 +139,7 @@ def evaluate_daily_risk(
     now: int | None = None,
     max_drawdown_pct: float | None = None,
     costs_json: str | None = None,
+    required_symbols: tuple[str, ...] = (),
 ) -> dict:
     """Read today's evaluated events and fail closed if the ledger is unavailable."""
     limit = float(
@@ -172,7 +173,23 @@ def evaluate_daily_risk(
                     ORDER BY event_ts, event_id""",
                 (day_start, *bot_names),
             ).fetchall()
-        return calculate_daily_risk(rows, costs, limit)
+        report = calculate_daily_risk(rows, costs, limit)
+        missing_required = []
+        for symbol in required_symbols:
+            cfg = costs.get(symbol) if isinstance(costs, dict) else None
+            try:
+                spread = float(cfg["spread_price"])
+                commission = float(cfg["commission_bps_round_turn"])
+                if spread < 0 or commission < 0:
+                    raise ValueError("negative costs")
+            except (KeyError, TypeError, ValueError):
+                missing_required.append(symbol)
+        if missing_required:
+            report["allowed"] = False
+            report["costs_complete"] = False
+            report["unpriced_symbols"] = sorted(set(report["unpriced_symbols"]) | set(missing_required))
+            report["reason"] = "Missing/invalid cost configuration for: " + ", ".join(sorted(missing_required))
+        return report
     except (OSError, sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
         return {
             "allowed": False,
