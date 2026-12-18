@@ -2,6 +2,7 @@ import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from signal_tracker import DB_PATH, record_signal
+from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from ai_validator import verify_signal_with_gemini
 from telegram import ReplyKeyboardMarkup
 import os
@@ -90,6 +91,15 @@ def pick_sticker(sig: str):
 
 _CACHE = {}
 _HTF_CACHE = {}
+
+
+def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
+    if direction not in ("CALL", "PUT"):
+        return direction, report
+    risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"))
+    if not risk["allowed"]:
+        return "WAIT", report + "\n\n⛔ Zaqora Gold — حظر المخاطر: " + risk["reason"]
+    return direction, report + format_daily_risk_report(risk, "Zaqora Gold")
 SUBS_PATH = os.path.join(PROJECT_DIR, "subscribers.json")
 def load_subs() -> set:
     try:
@@ -168,7 +178,10 @@ def analyze_gold(mode: str) -> tuple[str, str]:
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
     if mode in _CACHE and (now - _CACHE[mode][0]) < ttl:
-        return _CACHE[mode][1], _CACHE[mode][2]
+        cached_sig, cached_report = _CACHE[mode][1], _CACHE[mode][2]
+        if cached_sig not in ("CALL", "PUT"):
+            return cached_sig, cached_report
+        # Re-fetch directional cache entries to re-check freshness and daily risk.
 
     if mode == "multi":
         h4_candles = get_htf_gold("4h", now)
@@ -178,8 +191,16 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         c_1h = fetch_gold_candles("1h", 70)
         if not c_5m or not c_15m or not c_1h:
             return "WAIT", "تعذر جلب بيانات الفريمات المتعددة للذهب حالياً."
+        for frame, frame_tf in ((c_5m, "5min"), (c_15m, "15min"), (c_1h, "1h")):
+            fresh, reason = check_candle_freshness(frame, frame_tf)
+            if not fresh:
+                return "WAIT", "⛔ Zaqora Gold: " + reason
         if not h4_candles or not d1_candles:
             return "WAIT", "بيانات H4 أو D1 غير متاحة؛ تم إيقاف التحليل المتعدد لتجنب إشارة غير موثوقة."
+        for frame, frame_tf in ((h4_candles, "4h"), (d1_candles, "1day")):
+            fresh, reason = check_candle_freshness(frame, frame_tf)
+            if not fresh:
+                return "WAIT", "⛔ Zaqora Gold: " + reason
 
         e5 = GoldUltraEngine(c_5m, h4_candles).evaluate_gold()
         e15 = GoldUltraEngine(c_15m, h4_candles).evaluate_gold()
@@ -206,6 +227,7 @@ def analyze_gold(mode: str) -> tuple[str, str]:
             f"• {e1h['notes'][1] if len(e1h['notes']) > 1 else ''}\n\n"
             f"🎯 القرار الموحد: **{final_sig}**"
         )
+        final_sig, report = _apply_gold_risk(final_sig, report)
         _CACHE[mode] = (now, final_sig, report)
         return final_sig, report
 
@@ -213,6 +235,9 @@ def analyze_gold(mode: str) -> tuple[str, str]:
     candles = fetch_gold_candles(api_tf, 70)
     if not candles:
         return "WAIT", f"تعذر جلب بيانات فريم {label} حالياً، حاول بعد لحظات."
+    fresh, freshness_reason = check_candle_freshness(candles, api_tf)
+    if not fresh:
+        return "WAIT", "⛔ Zaqora Gold: " + freshness_reason
 
     price = float(candles[-1]["close"])
     psych = check_gold_psych_level(price)
@@ -224,6 +249,9 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         htf_candles = get_htf_gold(htf_ref, now)
         if not htf_candles:
             return "WAIT", f"بيانات الفريم الأعلى ({htf_ref}) غير متاحة؛ تعذر تأكيد الإشارة."
+        fresh, freshness_reason = check_candle_freshness(htf_candles, htf_ref)
+        if not fresh:
+            return "WAIT", "⛔ Zaqora Gold: " + freshness_reason
         eng = GoldUltraEngine(candles, htf_candles).evaluate_gold()
         sig, conf, reasons_list = eng["signal"], eng["confidence"], eng["notes"]
 
@@ -235,6 +263,7 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         f"{reasons_str}\n\n"
         f"📌 الإشارة: **{sig}**"
     )
+    sig, report = _apply_gold_risk(sig, report)
     _CACHE[mode] = (now, sig, report)
     return sig, report
 
@@ -319,7 +348,9 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if sig in ("CALL", "PUT"):
                 sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
             if sig in ("CALL", "PUT"):
-                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report, int(time.time()))
+                sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
+                if sig in ("CALL", "PUT"):
+                    bg(record_signal, "Zaqora Gold", "XAU/USD", tf_map[t], sig, report, int(time.time()))
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -377,7 +408,10 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
-                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
+                sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
+                if sig_5m not in ("CALL", "PUT"):
+                    continue
+                bg(record_signal, "Zaqora Gold", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -405,7 +439,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat:
         SUBSCRIBERS.add(update.effective_chat.id)
         save_subs(SUBSCRIBERS)
-    await update.message.reply_text("Welcome to Zaqora", reply_markup=gold_reply_keyboard())
+    await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
@@ -438,9 +472,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sig, report = await asyncio.to_thread(analyze_gold, mode)
     if sig in ('CALL', 'PUT'):
         sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
+    sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
     if sig in ('CALL', 'PUT'):
-        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report, int(time.time()))
+        bg(record_signal, 'Zaqora Gold', 'XAU/USD', mode, sig, report, int(time.time()))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -503,7 +538,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
-    print("Zaqora Gold Bot (All 9 Timeframes) is running...")
+    print("Zaqora Gold (All 9 Timeframes) is running...")
     app.run_polling(drop_pending_updates=False)
 
 
