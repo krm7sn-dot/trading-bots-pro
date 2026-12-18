@@ -145,9 +145,9 @@ def evaluate_daily_risk(
     limit = float(
         max_drawdown_pct
         if max_drawdown_pct is not None
-        else os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
+        else (os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT") or "2.0")
     )
-    raw_costs = costs_json if costs_json is not None else os.environ.get("RISK_COSTS_JSON", "{}")
+    raw_costs = costs_json if costs_json is not None else (os.environ.get("RISK_COSTS_JSON") or "{}")
     try:
         costs = json.loads(raw_costs)
         if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
