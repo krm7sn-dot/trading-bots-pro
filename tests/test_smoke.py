@@ -301,6 +301,7 @@ def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatc
     import threading
     import time as real_time
 
+    actual_sleep = real_time.sleep
     for bot in ("gold_bot", "qawi_bot"):
         tracker = load(f"{bot}_worker_race_test", ROOT / bot / "signal_tracker.py")
         monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-worker-race.sqlite3")
@@ -319,11 +320,11 @@ def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatc
         def fetch_once(symbol, tf, expiry):
             with calls_lock:
                 calls.append((symbol, tf, expiry))
-            real_time.sleep(0.05)
+            actual_sleep(0.05)
             return 101.0
 
         monkeypatch.setattr(tracker, "_fetch_td_expiry_close", fetch_once)
-        monkeypatch.setattr(tracker.time, "sleep", lambda seconds: real_time.sleep(0.01))
+        monkeypatch.setattr(tracker.time, "sleep", lambda seconds: actual_sleep(0.01))
         expiry = 1000 + tracker.TF_SECONDS["5m"]
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
