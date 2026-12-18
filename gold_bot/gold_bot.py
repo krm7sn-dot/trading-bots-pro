@@ -96,7 +96,7 @@ _HTF_CACHE = {}
 def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     if direction not in ("CALL", "PUT"):
         return direction, report
-    risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"))
+    risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"), required_symbols=("XAU/USD",))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora Gold — حظر المخاطر: " + risk["reason"]
     return direction, report + format_daily_risk_report(risk, "Zaqora Gold")
@@ -524,7 +524,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for b, sym, tf, dr, ep, xp, r in last5:
         lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
 
-    daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"))
+    daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"), required_symbols=("XAU/USD",))
     lines.append(format_daily_risk_report(daily_risk, "Zaqora Gold"))
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
