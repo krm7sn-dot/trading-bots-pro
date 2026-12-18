@@ -1158,3 +1158,69 @@ def test_bots_integrate_freshness_risk_gates_and_product_names():
     assert "_apply_forex_risk" in forex
     assert "Zaqora FX" in forex
     assert "Marshal.Bot جاهز!" not in forex
+
+
+def test_risk_engine_daily_ledger_filter_and_utc_drawdown(tmp_path):
+    import datetime as dt
+    import sqlite3
+
+    now = int(dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp())
+    day_start = now - (now % 86400)
+    costs = {
+        "EUR/USD": {
+            "spread_price": 0.0001,
+            "commission_bps_round_turn": 1.0,
+        }
+    }
+
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_daily_db", ROOT / bot / "risk_engine.py")
+        db = tmp_path / f"{bot}-daily-risk.sqlite3"
+        with sqlite3.connect(db) as conn:
+            conn.execute("""
+                CREATE TABLE signal_events (
+                    event_id INTEGER PRIMARY KEY, signal_id INTEGER, event_type TEXT,
+                    event_ts INTEGER, bot TEXT, symbol TEXT, direction TEXT,
+                    entry_price REAL, exit_price REAL, result TEXT
+                )
+            """)
+            conn.execute(
+                "INSERT INTO signal_events VALUES (1,1,'SIGNAL_EVALUATED',?,?,?,?,?,?,?)",
+                (day_start + 10, "Zaqora Gold" if bot == "gold_bot" else "Zaqora FX",
+                 "EUR/USD", "CALL", 1.10, 1.09, "LOSS"),
+            )
+            conn.execute(
+                "INSERT INTO signal_events VALUES (2,2,'SIGNAL_EVALUATED',?,?,?,?,?,?,?)",
+                (day_start + 20, "unrelated-bot", "EUR/USD", "CALL", 1.10, 1.11, "WIN"),
+            )
+
+        identity = "Zaqora Gold" if bot == "gold_bot" else "Zaqora FX"
+        report = risk.evaluate_daily_risk(
+            db, (identity,), now=now, max_drawdown_pct=0.5,
+            costs_json=__import__("json").dumps(costs),
+            required_symbols=("EUR/USD",),
+        )
+        assert report["trades"] == 1
+        assert report["allowed"] is False
+        assert report["max_drawdown_pct"] <= -0.5
+
+
+def test_risk_engine_blocks_future_candles_and_formats_cost_report():
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+    future = dt.datetime.fromtimestamp(now + 600, dt.timezone.utc).isoformat()
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_future", ROOT / bot / "risk_engine.py")
+        assert risk.check_candle_freshness(
+            [{"datetime": future}, {"datetime": future}], "1m", now=now
+        )[0] is False
+        report = risk.calculate_daily_risk(
+            [("EUR/USD", "CALL", 1.1, 1.11, "WIN")],
+            {"EUR/USD": {"spread_price": 0.0001, "commission_bps_round_turn": 1}},
+            max_drawdown_pct=2.0,
+        )
+        formatted = risk.format_daily_risk_report(report, "Zaqora FX")
+        assert "تكلفة السبريد" in formatted
+        assert "العمولات" in formatted
+        assert "أقصى تراجع تقديري" in formatted
