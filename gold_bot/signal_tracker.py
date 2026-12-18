@@ -258,14 +258,14 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
                 logging.info("Signal #%s %s %s -> %s", row_id, symbol, direction, result)
             else:
                 logging.info("Signal #%s evaluation claim was superseded", row_id)
-        except Exception:
+        except Exception as exc:
             logging.error("Could not evaluate signal #%s (%s)", row_id, type(exc).__name__)
             # Do not leave a live lease behind after a database/worker error.
             # Retry a few times with backoff; after that the still-PENDING row
             # remains recoverable by resume_pending_signals() on next startup.
             try:
                 _release_evaluation(row_id, token)
-            except Exception:
+            except Exception as exc:
                 logging.error("Could not release evaluation lease for signal #%s (%s)", row_id, type(exc).__name__)
             unexpected_failures += 1
             if unexpected_failures >= 3:
