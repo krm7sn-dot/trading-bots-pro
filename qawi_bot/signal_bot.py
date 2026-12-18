@@ -536,7 +536,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     direction, note = await asyncio.to_thread(get_signal, best_pair, "1min")
     if direction in ("CALL", "PUT"):
         direction = await asyncio.to_thread(verify_signal_with_gemini, best_pair, "1min", direction, note)
-    direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note)
+    direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, best_pair)
     if direction in ("CALL", "PUT"):
         bg(record_signal, "Zaqora FX", best_pair, "1min", direction, note, int(time.time()))
     await update.message.reply_text(
@@ -595,7 +595,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         direction, note = await asyncio.to_thread(get_signal, pair, tf)
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, tf, direction, note)
-        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note)
+        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Zaqora FX", pair, tf, direction, note, int(time.time()))
         sid = stickers.get(direction, "")
