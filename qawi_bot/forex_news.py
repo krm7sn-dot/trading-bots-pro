@@ -1,5 +1,5 @@
 # FX_CALENDAR_V1 — تقويم اقتصادي حقيقي (ForexFactory عبر faireconomy) بدل عناوين الأخبار
-import os, json, time, datetime, logging
+import os, json, time, datetime, logging, math
 from pathlib import Path
 import urllib.request
 
@@ -15,6 +15,8 @@ def _normalize(raw):
     if not isinstance(raw, list):
         return out
     for i in raw:
+        if not isinstance(i, dict):
+            continue
         cur, imp = i.get("country"), i.get("impact")
         if cur not in CURRENCIES or imp not in ("High", "Medium"):
             continue
@@ -32,8 +34,32 @@ def _normalize(raw):
 def _read_cache_file():
     try:
         with open(CACHE_FILE, encoding="utf-8") as f:
-            return json.load(f).get("events")
-    except Exception:
+            payload = json.load(f)
+        events = payload.get("events") if isinstance(payload, dict) else None
+        if not isinstance(events, list):
+            return None
+        valid = []
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            country, impact, timestamp = event.get("country"), event.get("impact"), event.get("ts")
+            if country not in CURRENCIES or impact not in ("High", "Medium"):
+                continue
+            try:
+                timestamp = float(timestamp)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(timestamp):
+                continue
+            valid.append({
+                "title": str(event.get("title", "")),
+                "country": country,
+                "impact": impact,
+                "ts": timestamp,
+            })
+        return valid
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        logging.warning("Could not read forex calendar cache", exc_info=True)
         return None
 
 
@@ -79,9 +105,14 @@ def is_pair_in_news_danger(pair: str, window_mins: int = 20) -> bool:
     cur = set(pair.upper().replace(" ", "").split("/"))
     now = time.time()
     for ev in fetch_forex_calendar():
-        if ev["impact"] == "High" and ev["country"] in cur:
-            if abs(ev["ts"] - now) <= window_mins * 60:
-                return True
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("impact") == "High" and ev.get("country") in cur:
+            try:
+                if abs(float(ev["ts"]) - now) <= window_mins * 60:
+                    return True
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
     return False
 
 

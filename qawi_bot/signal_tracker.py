@@ -62,7 +62,6 @@ def _connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
@@ -205,10 +204,22 @@ def _complete_evaluation(row_id: int, token: str, exit_price: float, result: str
         return cursor.rowcount == 1
 
 
+def _release_evaluation(row_id: int, token: str) -> bool:
+    """Release a failed worker's lease without touching a newer owner's claim."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "DELETE FROM signal_evaluation_claims WHERE signal_id=? AND owner=?",
+            (row_id, token),
+        )
+        return cursor.rowcount == 1
+
+
 def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
     wait = max(0, expiry_ts + 63 - int(time.time()))
     if wait:
         time.sleep(wait)
+    unexpected_failures = 0
     while True:
         token, retry_after, done = _claim_evaluation(row_id)
         if done:
@@ -217,7 +228,24 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
             time.sleep(max(1, min(retry_after, 30)))
             continue
         try:
-            exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
+            # Three bounded attempts fit comfortably inside the 120-second lease
+            # (each provider request has a 15-second timeout). This avoids turning
+            # a transient Twelve Data/API hiccup into a permanent NO_DATA result.
+            exit_price = 0.0
+            for attempt in range(3):
+                try:
+                    exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
+                except Exception as exc:
+                    logging.warning(
+                        "Expiry-price attempt %s/3 failed for signal #%s: %s",
+                        attempt + 1, row_id, exc,
+                    )
+                    exit_price = 0.0
+                if exit_price > 0:
+                    break
+                if attempt < 2:
+                    time.sleep(10)
+
             if exit_price <= 0 or entry_price <= 0:
                 result = "NO_DATA"
             elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price):
@@ -232,6 +260,19 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
                 logging.info("Signal #%s evaluation claim was superseded", row_id)
         except Exception:
             logging.exception("Could not evaluate signal #%s", row_id)
+            # Do not leave a live lease behind after a database/worker error.
+            # Retry a few times with backoff; after that the still-PENDING row
+            # remains recoverable by resume_pending_signals() on next startup.
+            try:
+                _release_evaluation(row_id, token)
+            except Exception:
+                logging.exception("Could not release evaluation lease for signal #%s", row_id)
+            unexpected_failures += 1
+            if unexpected_failures >= 3:
+                logging.error("Signal #%s remains PENDING for recovery on next startup", row_id)
+                return
+            time.sleep(5 * (2 ** (unexpected_failures - 1)))
+            continue
         return
 
 
@@ -254,7 +295,6 @@ def resume_pending_signals():
         rows = conn.execute(
             "SELECT id,ts,symbol,tf,direction,entry_price FROM signals WHERE result='PENDING'"
         ).fetchall()
-    now = int(time.time())
     for row_id, ts, symbol, tf, direction, entry in rows:
         expiry = _expiry_timestamp(ts, tf)
         threading.Thread(
@@ -307,4 +347,5 @@ def record_signal(
     ).start()
 
 
-resume_pending_signals()
+if os.environ.get("TRADING_BOTS_DISABLE_TRACKER_RESUME") != "1":
+    resume_pending_signals()

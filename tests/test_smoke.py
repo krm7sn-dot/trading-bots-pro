@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -6,7 +7,15 @@ ROOT = Path(__file__).resolve().parents[1]
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous = os.environ.get("TRADING_BOTS_DISABLE_TRACKER_RESUME")
+    os.environ["TRADING_BOTS_DISABLE_TRACKER_RESUME"] = "1"
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous is None:
+            os.environ.pop("TRADING_BOTS_DISABLE_TRACKER_RESUME", None)
+        else:
+            os.environ["TRADING_BOTS_DISABLE_TRACKER_RESUME"] = previous
     return module
 
 def test_local_validators_accept_only_supported_directions():
@@ -101,6 +110,46 @@ def test_analysis_engines_accept_ohlc_sample():
         analyzer = load(f"{bot}_analyzer_test", ROOT / bot / analyzer_file)
         instance = analyzer.MegaMarketAnalyzer(candles, candles)
         assert isinstance(instance.analyze_classic_and_pa(), dict)
+
+def test_engines_validate_candles_and_preserve_ltf_volume():
+    candles = []
+    price = 100.0
+    for index in range(80):
+        opening = price
+        price += 0.2 if index % 2 else -0.1
+        candles.append({
+            "datetime": f"2026-01-{index % 28 + 1:02d}",
+            "open": opening,
+            "high": max(opening, price) + 0.4,
+            "low": min(opening, price) - 0.4,
+            "close": price,
+            "volume": 1000,
+        })
+
+    no_volume = [dict(c, volume=0) for c in candles]
+
+    for bot, engine_file in (
+        ("gold_bot", "gold_ultra_engine.py"),
+        ("qawi_bot", "forex_ultra_engine.py"),
+    ):
+        engine_module = load(f"{bot}_validation_test", ROOT / bot / engine_file)
+
+        engine = engine_module.GoldUltraEngine(candles, no_volume, no_volume)
+        assert engine.has_real_vol is True
+
+        short = engine_module.GoldUltraEngine(candles[:20], candles)
+        assert short.evaluate_gold()["signal"] == "WAIT"
+
+        malformed = [dict(c) for c in candles]
+        malformed[10]["high"] = malformed[10]["low"] - 1
+        invalid = engine_module.GoldUltraEngine(malformed, candles)
+        assert invalid.evaluate_gold()["signal"] == "WAIT"
+
+        negative_volume = [dict(c) for c in candles]
+        negative_volume[5]["volume"] = -1
+        invalid_volume = engine_module.GoldUltraEngine(negative_volume, candles)
+        assert invalid_volume.evaluate_gold()["signal"] == "WAIT"
+
 
 def test_env_examples_are_tracked_and_secret_free():
     for bot in ("gold_bot", "qawi_bot"):
@@ -390,3 +439,425 @@ def test_existing_signal_databases_migrate_decision_timestamp(tmp_path, monkeypa
         with tracker._connect() as conn:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
         assert "decision_ts" in columns, bot
+
+
+def test_each_bot_requires_its_own_dedicated_telegram_token():
+    gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
+    qawi = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("GOLD_BOT_TOKEN", "").strip()' in gold
+    assert 'os.environ.get("QAWI_BOT_TOKEN", "").strip()' in qawi
+    assert 'or os.environ.get("BOT_TOKEN"' not in gold
+    assert 'os.environ.get("BOT_TOKEN"' not in qawi
+    assert "GOLD_BOT_TOKEN=" in (ROOT / "gold_bot" / ".env.example").read_text()
+    assert "QAWI_BOT_TOKEN=" in (ROOT / "qawi_bot" / ".env.example").read_text()
+
+
+def test_polling_does_not_discard_pending_telegram_updates():
+    for path in (ROOT / "gold_bot" / "gold_bot.py", ROOT / "qawi_bot" / "signal_bot.py"):
+        source = path.read_text(encoding="utf-8")
+        assert "run_polling(drop_pending_updates=False)" in source
+
+
+def test_qawi_commodities_menu_has_one_handler_and_sets_section():
+    source = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+    assert source.count('if query.data == "menu:commodities":') == 1
+    start = source.index('if query.data == "menu:commodities":')
+    end = source.index('if query.data == "menu:forex":', start)
+    block = source[start:end]
+    assert 'context.user_data["section"] = "commodities"' in block
+
+
+def test_expiry_evaluation_retries_temporary_missing_prices_for_both_bots(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_retry_test", ROOT / bot / "signal_tracker.py")
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-retry.sqlite3")
+        monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (9000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cursor.lastrowid
+        attempts = iter((0.0, 0.0, 101.0))
+        calls = []
+
+        def flaky_fetch(symbol, tf, expiry):
+            calls.append((symbol, tf, expiry))
+            return next(attempts)
+
+        monkeypatch.setattr(tracker, "_fetch_td_expiry_close", flaky_fetch)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
+            ).fetchone()
+        assert len(calls) == 3
+        assert row == (101.0, "WIN")
+
+
+def test_tracker_failed_worker_releases_only_its_own_claim(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_release_claim_test", ROOT / bot / "signal_tracker.py")
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-release.sqlite3")
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) VALUES(?,?,?,?,?,?,?)",
+                (1000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cur.lastrowid
+        owner, _, done = tracker._claim_evaluation(row_id)
+        assert owner and not done
+        assert tracker._release_evaluation(row_id, "not-the-owner") is False
+        assert tracker._release_evaluation(row_id, owner) is True
+        with tracker._connect() as conn:
+            claim = conn.execute(
+                "SELECT 1 FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)
+            ).fetchone()
+        assert claim is None
+
+
+def test_stats_use_the_same_expanded_database_path_as_tracker():
+    for bot, filename in (("gold_bot", "gold_bot.py"), ("qawi_bot", "signal_bot.py")):
+        source = (ROOT / bot / filename).read_text(encoding="utf-8")
+        assert "from signal_tracker import DB_PATH, record_signal" in source
+        assert "sqlite3.connect(str(DB_PATH), timeout=30)" in source
+
+
+def test_environment_templates_use_dedicated_bot_tokens():
+    expected = {"gold_bot": "GOLD_BOT_TOKEN=", "qawi_bot": "QAWI_BOT_TOKEN="}
+    for bot, token_line in expected.items():
+        content = (ROOT / bot / ".env.example").read_text(encoding="utf-8")
+        assert token_line in content
+        assert "TD_API_KEY=" in content
+        assert "ADMIN_ID=" in content
+        assert all(not line.split("=", 1)[1].strip() for line in content.splitlines() if "=" in line)
+
+
+def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_worker_retry_test", ROOT / bot / "signal_tracker.py")
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-worker-retry.sqlite3")
+        monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) VALUES(?,?,?,?,?,?,?)",
+                (9000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cur.lastrowid
+        monkeypatch.setattr(tracker, "_fetch_td_expiry_close", lambda *args: 101.0)
+        real_complete = tracker._complete_evaluation
+        attempts = [0]
+
+        def flaky_complete(*args):
+            attempts[0] += 1
+            if attempts[0] == 1:
+                raise OSError("temporary database failure")
+            return real_complete(*args)
+
+        monkeypatch.setattr(tracker, "_complete_evaluation", flaky_complete)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        with tracker._connect() as conn:
+            row = conn.execute("SELECT exit_price,result FROM signals WHERE id=?", (row_id,)).fetchone()
+            claim = conn.execute("SELECT 1 FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
+        assert attempts[0] == 2, (bot, attempts)
+        assert row == (101.0, "WIN"), (bot, row)
+        assert claim is None, (bot, claim)
+
+
+def test_forex_calendar_ignores_malformed_items_and_cache_records(tmp_path, monkeypatch):
+    import json
+    module = load("forex_news_validation_test", ROOT / "qawi_bot" / "forex_news.py")
+    normalized = module._normalize([
+        None, "bad-row",
+        {"country": "USD", "impact": "High", "date": "2026-12-18T10:00:00Z", "title": "CPI"},
+        {"country": "XXX", "impact": "High", "date": "2026-12-18T10:00:00Z"},
+        {"country": "EUR", "impact": "Low", "date": "2026-12-18T10:00:00Z"},
+    ])
+    assert len(normalized) == 1 and normalized[0]["country"] == "USD"
+    cache = tmp_path / "calendar.json"
+    monkeypatch.setattr(module, "CACHE_FILE", str(cache))
+    cache.write_text(json.dumps({"events": [None, {"country": "USD", "impact": "High", "ts": 1, "title": "CPI"}, {"country": "BAD", "impact": "High", "ts": 2}]}), encoding="utf-8")
+    loaded = module._read_cache_file()
+    assert loaded == [{"country": "USD", "impact": "High", "ts": 1.0, "title": "CPI"}]
+
+
+def test_qawi_close_only_otc_input_is_not_misreported_as_a_market_signal():
+    source = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+    start = source.index("    current = OTC_MANUAL.get(pair, [])", source.index("async def receive_otc_closes"))
+    end = source.index("\n\nasync def stats_cmd", start)
+    otc_block = source[start:end]
+    assert "محرك التحليل يحتاج بيانات الشموع الكاملة" in otc_block
+    assert "get_signal(" not in otc_block
+
+
+def test_qawi_analyzer_rejects_invalid_candles():
+    import pytest
+
+    analyzer = load(
+        "qawi_analyzer_validation_test",
+        ROOT / "qawi_bot" / "pro_analyzer.py",
+    )
+    valid = {
+        "open": 100.0,
+        "high": 102.0,
+        "low": 99.0,
+        "close": 101.0,
+    }
+
+    instance = analyzer.MegaMarketAnalyzer([valid], [valid])
+    assert instance.ltf["volume"][0] > 0
+
+    invalid = [
+        [],
+        [{**valid, "close": float("nan")}],
+        [{**valid, "open": float("inf")}],
+        [{k: v for k, v in valid.items() if k != "close"}],
+        [{**valid, "high": 98.0}],
+        [{**valid, "volume": -1}],
+    ]
+
+    for candles in invalid:
+        with pytest.raises(ValueError):
+            analyzer.MegaMarketAnalyzer(candles, [valid])
+
+
+def test_gold_analyzer_rejects_invalid_candles():
+    import pytest
+
+    analyzer = load(
+        "gold_analyzer_validation_test",
+        ROOT / "gold_bot" / "pro_analyzer.py",
+    )
+    valid = {
+        "open": 2300.0,
+        "high": 2302.0,
+        "low": 2299.0,
+        "close": 2301.0,
+    }
+
+    instance = analyzer.MegaMarketAnalyzer([valid], [valid])
+    assert instance.ltf["volume"][0] > 0
+
+    invalid = [
+        [],
+        [{**valid, "close": float("nan")}],
+        [{**valid, "open": float("inf")}],
+        [{k: v for k, v in valid.items() if k != "close"}],
+        [{**valid, "high": 2298.0}],
+        [{**valid, "volume": -1}],
+    ]
+
+    for candles in invalid:
+        with pytest.raises(ValueError):
+            analyzer.MegaMarketAnalyzer(candles, [valid])
+
+
+def test_analyzers_distinguish_real_and_estimated_volume():
+    import pytest
+
+    for bot in ("qawi_bot", "gold_bot"):
+        analyzer = load(
+            f"{bot}_volume_source_test",
+            ROOT / bot / "pro_analyzer.py",
+        )
+
+        candles = []
+        for i in range(20):
+            close = 100.0 + i * 0.1
+            candles.append({
+                "open": close - 0.2,
+                "high": close + 1.0,
+                "low": close - 1.0,
+                "close": close + 0.8,
+                "volume": 100.0,
+            })
+
+        real = analyzer.MegaMarketAnalyzer(candles, candles)
+        result = real.analyze_volume_profile_and_delta(20, 12)
+        assert result["volume_source"] == "REAL"
+        assert result["delta_bias"] == "BUY_MOMENTUM"
+        assert result["buy_pct"] > 58.0
+
+        missing = [
+            {k: v for k, v in candle.items() if k != "volume"}
+            for candle in candles
+        ]
+        mixed = [dict(c) for c in candles]
+        mixed[5].pop("volume")
+        zero = [{**c, "volume": 0.0} for c in candles]
+
+        for data in (missing, mixed, zero):
+            instance = analyzer.MegaMarketAnalyzer(data, data)
+            result = instance.analyze_volume_profile_and_delta(20, 12)
+            assert result["volume_source"] == "ESTIMATED_OR_INCOMPLETE"
+            assert result["delta_bias"] == "NEUTRAL"
+            assert result["buy_pct"] == 50.0
+            assert result["poc"] > 0
+
+
+def test_scalping_volume_spike_requires_complete_real_volume():
+    for bot in ("qawi_bot", "gold_bot"):
+        analyzer = load(
+            f"{bot}_scalping_volume_test",
+            ROOT / bot / "pro_analyzer.py",
+        )
+
+        candles = []
+        for i in range(20):
+            close = 100.0 + i * 0.2
+            candles.append({
+                "open": close - 0.8,
+                "high": close + 0.1,
+                "low": close - 0.9,
+                "close": close,
+                "volume": 200.0 if i == 19 else 100.0,
+            })
+
+        real = analyzer.MegaMarketAnalyzer(candles, candles)
+        real_result = real.generate_scalping_signal()
+
+        estimated_candles = [
+            {k: v for k, v in candle.items() if k != "volume"}
+            for candle in candles
+        ]
+        estimated = analyzer.MegaMarketAnalyzer(
+            estimated_candles, estimated_candles
+        )
+        estimated_result = estimated.generate_scalping_signal()
+
+        assert real_result["signal"] == "CALL"
+        assert estimated_result["signal"] == "CALL"
+        assert real_result["confidence"] == 88
+        assert estimated_result["confidence"] == 76
+
+
+def test_final_signal_poc_points_require_real_volume():
+    for bot in ("qawi_bot", "gold_bot"):
+        analyzer = load(
+            f"{bot}_final_volume_test",
+            ROOT / bot / "pro_analyzer.py",
+        )
+        instance = analyzer.MegaMarketAnalyzer(
+            [{
+                "open": 100.0, "high": 102.0,
+                "low": 99.0, "close": 101.0,
+                "volume": 100.0,
+            }],
+            [{
+                "open": 100.0, "high": 102.0,
+                "low": 99.0, "close": 101.0,
+                "volume": 100.0,
+            }],
+        )
+
+        instance.analyze_h4_trend = lambda: ("NEUTRAL", "test")
+        instance.analyze_smc_ict = lambda: {
+            "sweep": "NONE", "structure": "NONE",
+            "fvg": "NONE", "order_block": "NONE",
+        }
+        instance.analyze_classic_and_pa = lambda: {
+            "ema_trend": "NEUTRAL", "is_green": False,
+            "rsi": 50, "pa_pattern": "NONE",
+            "body_ok": True, "not_overextended": True,
+            "adx": 25, "near_resistance": False,
+            "near_support": False,
+            "confirmed_bottom_reversal": False,
+            "confirmed_top_reversal": False,
+            "swept_high_unconfirmed": False,
+            "swept_low_unconfirmed": False,
+        }
+
+        vp = {
+            "position": "ABOVE_POC", "poc": 101.0,
+            "delta_bias": "NEUTRAL", "buy_pct": 50.0,
+            "volume_source": "ESTIMATED_OR_INCOMPLETE",
+        }
+        instance.analyze_volume_profile_and_delta = lambda: vp.copy()
+
+        estimated = instance.generate_final_signal()
+        assert estimated["confidence"] == 0
+        assert not any("فوق POC" in r for r in estimated["reasons"])
+
+        vp["volume_source"] = "REAL"
+        real = instance.generate_final_signal()
+        assert real["confidence"] == 10
+        assert any("فوق POC" in r for r in real["reasons"])
+
+
+def test_engines_reject_mixed_volume_for_directional_scoring(monkeypatch):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    candles = []
+    price = 100.0
+    for index in range(80):
+        opening = price
+        price += 0.2 if index % 2 else -0.1
+        candles.append({
+            "datetime": f"2026-01-{index % 28 + 1:02d}",
+            "open": opening,
+            "high": max(opening, price) + 0.4,
+            "low": min(opening, price) - 0.4,
+            "close": price,
+            "volume": 1000,
+        })
+
+    mixed = [dict(c) for c in candles]
+    mixed[10]["volume"] = 0
+
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 12, 0, tzinfo=tz)
+
+    for bot, engine_file in (
+        ("gold_bot", "gold_ultra_engine.py"),
+        ("qawi_bot", "forex_ultra_engine.py"),
+    ):
+        module = load(f"{bot}_mixed_volume_test", ROOT / bot / engine_file)
+        monkeypatch.setattr(
+            module, "datetime",
+            SimpleNamespace(datetime=FixedDateTime, timezone=dt.timezone),
+        )
+
+        engine = module.GoldUltraEngine(mixed, candles)
+        assert engine.has_real_vol is False
+        assert all(engine.ltf["volume"] > 0)
+
+        profile = engine.analyze_volume_profile_full()
+        assert profile["poc"] > 0
+        assert profile["buy_pct"] == 50.0
+
+        curr = float(engine.ltf["close"][-2])
+        engine._atr_ratio = lambda: 1.0
+        engine.analyze_macro_cycles_and_fib = lambda: {
+            "h4_bias": "NEUTRAL",
+            "in_golden_pocket": False,
+            "fib_618": 0,
+        }
+        engine.analyze_classic_patterns_and_traps = lambda: {
+            "trap": "NONE",
+            "candle_type": "NONE",
+            "chart_pattern": "NONE",
+        }
+        engine.analyze_ict_smc_full = lambda: {
+            "sweep": "NONE",
+            "structure": "NONE",
+            "fvg": "NONE",
+            "ob": "NONE",
+        }
+        engine.analyze_volume_profile_full = lambda: {
+            "poc": curr - 1,
+            "buy_pct": 60.0,
+        }
+
+        result = engine.evaluate_gold()
+        assert result["signal"] == "WAIT"
+        assert result["confidence"] == 50
+        assert not any("فوق POC" in note for note in result["notes"])

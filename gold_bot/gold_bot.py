@@ -1,7 +1,7 @@
 import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
-from signal_tracker import record_signal
+from signal_tracker import DB_PATH, record_signal
 from ai_validator import verify_signal_with_gemini
 from telegram import ReplyKeyboardMarkup
 import os
@@ -41,7 +41,7 @@ def load_env(path):
 
 load_env(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 load_env(os.path.expanduser("~/gold_bot/.gold_env"))
-BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN", "")
+BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
@@ -51,6 +51,22 @@ TD_KEY = os.environ.get("TD_API_KEY", "")
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 STICKERS_PATH = os.path.join(PROJECT_DIR, "stickers.json")
 STICKERS = {}
+
+def _atomic_write_json(path: str, data) -> None:
+    """Write JSON through a same-directory temporary file to avoid truncation."""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            logging.warning("Could not remove temporary JSON file %s", tmp)
 if os.path.exists(STICKERS_PATH):
     try:
         with open(STICKERS_PATH, "r", encoding="utf-8") as f:
@@ -268,12 +284,9 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
     if update.message and update.message.sticker:
-        if not is_admin(update):
-            return
         sid = update.message.sticker.file_id
         STICKERS["WAIT"] = sid
-        with open(STICKERS_PATH, "w", encoding="utf-8") as f:
-            json.dump(STICKERS, f, ensure_ascii=False, indent=2)
+        _atomic_write_json(STICKERS_PATH, STICKERS)
         await update.message.reply_text("✅ تم حفظ ملصق WAIT الشفاف بنجاح!", reply_markup=gold_reply_keyboard())
         return
 
@@ -319,8 +332,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if msg.sticker:
         STICKERS[tag] = msg.sticker.file_id
-        with open(STICKERS_PATH, "w", encoding="utf-8") as sf:
-            json.dump(STICKERS, sf, ensure_ascii=False, indent=2)
+        _atomic_write_json(STICKERS_PATH, STICKERS)
         await msg.reply_text(f"✅ تم حفظ ملصق **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
     elif msg.photo:
         os.makedirs(os.path.join(PROJECT_DIR, "images"), exist_ok=True)
@@ -431,7 +443,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         return
     import sqlite3
-    conn = sqlite3.connect((os.environ.get("SIGNAL_DB_PATH") or os.path.join(PROJECT_DIR, "data", "signals.sqlite3")))
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
     grouped = conn.execute("SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2").fetchall()
     last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
     conn.close()
@@ -488,6 +500,6 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold Bot (All 9 Timeframes) is running...")
-    app.run_polling(drop_pending_updates=True, )
+    app.run_polling(drop_pending_updates=False)
 
 

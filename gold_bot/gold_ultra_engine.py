@@ -3,22 +3,89 @@ import numpy as np
 
 class GoldUltraEngine:
     def __init__(self, candles_ltf: list, candles_h4: list, dxy_candles: list = None):
-        self.ltf = self._to_arrays(candles_ltf)
-        self.h4 = self._to_arrays(candles_h4 if candles_h4 else candles_ltf)
-        self.dxy = self._to_arrays(dxy_candles) if dxy_candles else None
+        self._data_error = None
+        self.has_real_vol = False
+        self.dxy = None
+
+        try:
+            self.ltf, self.has_real_vol = self._to_arrays(candles_ltf)
+            self.h4, _ = self._to_arrays(candles_h4 if candles_h4 else candles_ltf)
+        except (TypeError, ValueError, KeyError, OverflowError) as exc:
+            self._data_error = str(exc)
+            self.ltf = self._empty_arrays()
+            self.h4 = self._empty_arrays()
+
+        if dxy_candles:
+            try:
+                self.dxy, _ = self._to_arrays(dxy_candles)
+            except (TypeError, ValueError, KeyError, OverflowError):
+                self.dxy = None
+
+    @staticmethod
+    def _empty_arrays():
+        empty = np.array([], dtype=float)
+        return {
+            "open": empty.copy(),
+            "high": empty.copy(),
+            "low": empty.copy(),
+            "close": empty.copy(),
+            "volume": empty.copy(),
+            "dt": [],
+        }
 
     def _to_arrays(self, candles):
-        o = np.array([float(c['open']) for c in candles], dtype=float)
-        h = np.array([float(c['high']) for c in candles], dtype=float)
-        l = np.array([float(c['low']) for c in candles], dtype=float)
-        c = np.array([float(c['close']) for c in candles], dtype=float)
-        v = np.array([float(c.get('volume', 0)) for c in candles], dtype=float)
-        dt = [str(c.get('datetime', '')) for c in candles]
-        self.has_real_vol = np.sum(v) > 0
-        if not self.has_real_vol:
-            eps = max(float(np.mean(c)) * 1e-6, 1e-7)
-            v = np.maximum(h - l, eps) * 10000.0
-        return {'open': o, 'high': h, 'low': l, 'close': c, 'volume': v, 'dt': dt}
+        if not isinstance(candles, (list, tuple)) or not candles:
+            raise ValueError("قائمة الشموع فارغة أو غير صالحة")
+
+        required = ("open", "high", "low", "close")
+        rows = []
+        for index, candle in enumerate(candles):
+            if not isinstance(candle, dict):
+                raise ValueError(f"شمعة غير صالحة عند الفهرس {index}")
+
+            values = {}
+            for key in required:
+                if key not in candle:
+                    raise ValueError(f"الحقل {key} مفقود في الشمعة {index}")
+                try:
+                    value = float(candle[key])
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f"قيمة {key} غير رقمية في الشمعة {index}")
+                if not np.isfinite(value):
+                    raise ValueError(f"قيمة {key} غير محدودة في الشمعة {index}")
+                values[key] = value
+
+            if values["high"] < max(values["open"], values["close"]):
+                raise ValueError(f"High غير منطقي في الشمعة {index}")
+            if values["low"] > min(values["open"], values["close"]):
+                raise ValueError(f"Low غير منطقي في الشمعة {index}")
+            if values["high"] < values["low"]:
+                raise ValueError(f"نطاق OHLC غير منطقي في الشمعة {index}")
+
+            try:
+                volume = float(candle.get("volume", 0))
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(f"حجم غير رقمي في الشمعة {index}")
+            if not np.isfinite(volume) or volume < 0:
+                raise ValueError(f"حجم غير صالح في الشمعة {index}")
+
+            values["volume"] = volume
+            rows.append(values)
+
+        arrays = {
+            key: np.array([row[key] for row in rows], dtype=float)
+            for key in ("open", "high", "low", "close", "volume")
+        }
+        arrays["dt"] = [str(c.get("datetime", "")) for c in candles]
+
+        has_real_vol = bool(len(arrays["volume"]) > 0 and np.all(arrays["volume"] > 0))
+        if not has_real_vol:
+            eps = max(float(np.mean(arrays["close"])) * 1e-6, 1e-7)
+            arrays["volume"] = np.maximum(
+                arrays["high"] - arrays["low"], eps
+            ) * 10000.0
+
+        return arrays, has_real_vol
 
     def _ema(self, arr, span):
         alpha = 2.0 / (span + 1.0)
@@ -163,6 +230,9 @@ class GoldUltraEngine:
         poc_idx = int(np.argmax(hist))
         poc = (edges[poc_idx] + edges[poc_idx + 1]) / 2.0
 
+        if not self.has_real_vol:
+            return {"poc": round(poc, 5), "buy_pct": 50.0}
+
         rng10 = np.maximum(self.ltf['high'][-11:-1] - self.ltf['low'][-11:-1], 1e-7)
         buy_r = (self.ltf['close'][-11:-1] - self.ltf['low'][-11:-1]) / rng10
         b_vol = np.sum(self.ltf['volume'][-11:-1] * buy_r)
@@ -171,6 +241,27 @@ class GoldUltraEngine:
         return {"poc": round(poc, 5), "buy_pct": round(float(buy_pct), 1)}
 
     def evaluate_gold(self) -> dict:
+        if self._data_error:
+            return {
+                "signal": "WAIT",
+                "confidence": 0,
+                "notes": [f"بيانات الشموع غير صالحة: {self._data_error}"],
+            }
+
+        if len(self.ltf["close"]) < 62:
+            return {
+                "signal": "WAIT",
+                "confidence": 0,
+                "notes": ["بيانات LTF غير كافية (الحد الأدنى 62 شمعة)"],
+            }
+
+        if len(self.h4["close"]) < 6:
+            return {
+                "signal": "WAIT",
+                "confidence": 0,
+                "notes": ["بيانات H4 غير كافية (الحد الأدنى 6 شموع)"],
+            }
+
         utc_hr = datetime.datetime.now(datetime.timezone.utc).hour
         if 21 <= utc_hr <= 23:
             return {"signal": "WAIT", "confidence": 50, "notes": ["🛑 فترة التمديد الليلي (Rollover) - سبريد مرتفع"]}
@@ -245,13 +336,13 @@ class GoldUltraEngine:
                     notes.append(f"{label} هابط ({val})")
 
         vp = self.analyze_volume_profile_full()
-        vol_weight = 1.0 if self.has_real_vol else 0.5
-        if curr > vp["poc"] and vp["buy_pct"] >= 56:
-            call_pts += vol_weight
-            notes.append(f"📊 فوق POC ({vp['poc']}) بزخم شراء {vp['buy_pct']}%")
-        elif curr < vp["poc"] and vp["buy_pct"] <= 44:
-            put_pts += vol_weight
-            notes.append(f"📊 تحت POC ({vp['poc']}) بضغط بيع {100 - vp['buy_pct']:.1f}%")
+        if self.has_real_vol:
+            if curr > vp["poc"] and vp["buy_pct"] >= 56:
+                call_pts += 1.0
+                notes.append(f"📊 فوق POC ({vp['poc']}) بزخم شراء {vp['buy_pct']}%")
+            elif curr < vp["poc"] and vp["buy_pct"] <= 44:
+                put_pts += 1.0
+                notes.append(f"📊 تحت POC ({vp['poc']}) بضغط بيع {100 - vp['buy_pct']:.1f}%")
 
         diff = abs(call_pts - put_pts)
         score_pct = int(round(min(95, 50 + diff * 8.5)))

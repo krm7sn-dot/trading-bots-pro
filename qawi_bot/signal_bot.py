@@ -1,4 +1,4 @@
-from signal_tracker import record_signal
+from signal_tracker import DB_PATH, record_signal
 from ai_validator import verify_signal_with_gemini
 import asyncio
 import sys, os, logging
@@ -38,7 +38,7 @@ def _load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 _load_env_file(PROJECT_DIR / ".env")
-TOKEN = os.environ.get("BOT_TOKEN", "")
+TOKEN = os.environ.get("QAWI_BOT_TOKEN", "").strip()
 TD_KEY = os.environ.get("TD_API_KEY", "")
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
 
@@ -69,10 +69,23 @@ def load_stickers() -> dict:
             logging.exception("Could not read stickers.json; using empty defaults")
     return {"CALL": "", "PUT": "", "WAIT": ""}
 
+def _atomic_write_json(path: Path, data) -> None:
+    """Write JSON atomically so interruption cannot leave a truncated file."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Could not remove temporary JSON file %s", tmp)
+
 def save_stickers(data: dict) -> None:
-    STICKERS_FILE.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _atomic_write_json(STICKERS_FILE, data)
 
 stickers = load_stickers()
 
@@ -163,8 +176,18 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
     return candles
 
 def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
-    tf_map = {"1min": "1min", "5min": "5min", "15min": "15min", "30min": "30min", "1H": "1h", "4H": "4h"}
-    api_interval = tf_map.get(timeframe, "1min")
+    tf_map = {
+        "1": "1min", "1M": "1min", "1MIN": "1min",
+        "1MIN": "1min", "5": "5min", "5M": "5min", "5MIN": "5min",
+        "15": "15min", "15M": "15min", "15MIN": "15min",
+        "30": "30min", "30M": "30min", "30MIN": "30min",
+        "60": "1h", "1H": "1h", "1HR": "1h",
+        "240": "4h", "4H": "4h", "4HR": "4h",
+    }
+    tf_key = str(timeframe).strip().upper()
+    api_interval = tf_map.get(tf_key)
+    if api_interval is None:
+        return "WAIT", f"فريم غير مدعوم: {timeframe}"
     cache_key = (pair, timeframe)
     is_scalp = False
     ttl = 10 if is_scalp else CACHE_SECONDS
@@ -191,7 +214,7 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     last_closed = candles_ltf[-2]
     if is_scalp:
         analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_ltf)
-        res = analyzer.generate_scalping_signal()
+        ultra = analyzer.generate_scalping_signal()
     else:
         candles_h4 = _fetch_h4_candles(pair, now)
         if not candles_h4:
@@ -199,7 +222,8 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
         if fn.is_pair_in_news_danger(pair, 20):
             return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
         ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_gold()
-        direction = ultra.get("signal", "WAIT")
+
+    direction = ultra.get("signal", "WAIT")
     confidence = ultra.get("confidence", 0)
     reasons_list = ultra.get("reasons") or ultra.get("notes") or []
     reasons_text = "\n".join(reasons_list[:4])
@@ -355,17 +379,13 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await query.answer()
 
     if query.data == "menu:commodities":
+        context.user_data["section"] = "commodities"
         await query.message.edit_text("اختر السلعة أو العملة الرقمية:", reply_markup=commodities_keyboard())
         return
 
     if query.data == "menu:forex":
         context.user_data["section"] = "forex"
         await query.message.edit_text("اختر زوج العملات:", reply_markup=pairs_keyboard())
-        return
-
-    if query.data == "menu:commodities":
-        context.user_data["section"] = "commodities"
-        await query.message.edit_text("اختر السلعة أو العملة الرقمية:", reply_markup=commodities_keyboard())
         return
 
     if query.data == "menu:back":
@@ -588,23 +608,22 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text(f"المحفوظ لـ {pair}: {len(current)}/25 إغلاق.")
         return
 
-    direction, note = await asyncio.to_thread(get_signal, pair, "1min")
-    await update.message.reply_text(f"1min 🟢 {pair}")
-    sticker_id = stickers.get(direction, "")
-    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
-        try:
-            await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
-        except Exception as exc:
-            logging.warning("Signal media send failed: %s", exc)
-    await update.message.reply_text(f"{direction} — {pair} (1min)\n{note}")
-    await update.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
+    # These are close-only OTC values, not OHLC candles. The production signal
+    # engine requires real open/high/low/close data; do not silently fetch a
+    # Twelve Data quote and present it as an analysis of the submitted OTC data.
+    await update.message.reply_text(
+        f"تم حفظ {len(current)} إغلاقاً يدوياً لـ {pair}.\n"
+        "لكن لا يمكن إصدار إشارة OTC موثوقة من أسعار الإغلاق وحدها؛ "
+        "محرك التحليل يحتاج بيانات الشموع الكاملة (Open/High/Low/Close). "
+        "لم يتم إصدار إشارة أو استخدام مصدر أسعار بديل."
+    )
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         return
     import sqlite3
-    conn = sqlite3.connect((os.environ.get("SIGNAL_DB_PATH") or str(PROJECT_DIR / "data" / "signals.sqlite3")))
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
     grouped = conn.execute("SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2").fetchall()
     last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
     conn.close()
@@ -650,7 +669,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 def main() -> None:
     if not TOKEN:
-        raise SystemExit("BOT_TOKEN is missing. Copy .env.example to .env and set it.")
+        raise SystemExit("QAWI_BOT_TOKEN is missing. Set the dedicated QAWI_BOT_TOKEN in qawi_bot/.env.")
     if not ADMIN_ID:
         raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
     if not TD_KEY:
@@ -662,7 +681,7 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
     app.add_handler(CallbackQueryHandler(on_button))
-    app.run_polling(drop_pending_updates=True, )
+    app.run_polling(drop_pending_updates=False)
 
 if __name__ == "__main__":
     main()
