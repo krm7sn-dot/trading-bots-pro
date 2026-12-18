@@ -1,7 +1,21 @@
 *.log
 *.db
 *.sqlite3
-*.json
-*env*
+
+# Runtime-generated user data
+gold_bot/stickers.json
+gold_bot/subscribers.json
+qawi_bot/stickers.json
+qawi_bot/otc_closes.json
+
+# Secrets and local environment files
 .env
+.env.*
+!.env.example
+!.env.template
+
+# Python artifacts
 __pycache__/
+*.py[cod]
+.venv/
+venv/

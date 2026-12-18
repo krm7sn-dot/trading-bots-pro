@@ -302,7 +302,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if sig in ("CALL", "PUT"):
                 sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
             if sig in ("CALL", "PUT"):
-                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report)
+                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report, int(time.time()))
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -361,7 +361,7 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
-                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m)
+                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -424,7 +424,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
     if sig in ('CALL', 'PUT'):
-        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report)
+        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report, int(time.time()))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -437,34 +437,36 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     conn.close()
 
     summary = {}
-    tot_w = tot_l = tot_p = tot_nd = 0
+    tot_w = tot_l = tot_tie = tot_p = tot_nd = 0
     for b, tf, res, cnt in grouped:
         key = f"{b} | {tf}"
-        summary.setdefault(key, {"WIN": 0, "LOSS": 0, "PENDING": 0, "NO_DATA": 0})
+        summary.setdefault(key, {"WIN": 0, "LOSS": 0, "TIE": 0, "PENDING": 0, "NO_DATA": 0})
         summary[key][res] = summary[key].get(res, 0) + cnt
         if res == "WIN": tot_w += cnt
         elif res == "LOSS": tot_l += cnt
+        elif res == "TIE": tot_tie += cnt
         elif res == "PENDING": tot_p += cnt
         elif res == "NO_DATA": tot_nd += cnt
 
-    tot_done = tot_w + tot_l
-    overall_wr = (tot_w / tot_done * 100.0) if tot_done > 0 else 0.0
+    # Win rate excludes ties; ties are displayed separately and are not losses.
+    tot_decisive = tot_w + tot_l
+    overall_wr = (tot_w / tot_decisive * 100.0) if tot_decisive > 0 else 0.0
     lines = [
-        "📊 **إحصائيات الأداء التفصيلية (التعادل 55.6%)**",
+        "📊 **إحصائيات الأداء التفصيلية (التعادل مستبعد من نسبة الفوز)**",
         "",
-        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}**",
+        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}** | ⚖️ التعادل: **{tot_tie}**",
         f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**",
-        f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})",
+        f"🎯 نسبة الفوز: **{overall_wr:.1f}%** ({tot_w}/{tot_decisive} صفقة حاسمة)",
         "",
-        "📂 الأداء حسب البوت والفريم (⚪ = أقل من 100 صفقة منتهية):",
+        "📂 الأداء حسب البوت والفريم (⚪ = أقل من 100 صفقة حاسمة):",
     ]
     if not summary:
         lines.append("• لا توجد صفقات مسجلة بعد.")
     for k, d in summary.items():
-        done = d["WIN"] + d["LOSS"]
-        wr = (d["WIN"] / done * 100.0) if done > 0 else 0.0
-        flag = "🟢" if wr >= 55.6 and done >= 100 else ("🔴" if done >= 100 else "⚪")
-        lines.append(f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})")
+        decisive = d["WIN"] + d["LOSS"]
+        wr = (d["WIN"] / decisive * 100.0) if decisive > 0 else 0.0
+        flag = "🟢" if wr >= 55.6 and decisive >= 100 else ("🔴" if decisive >= 100 else "⚪")
+        lines.append(f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L / ⚖️{d['TIE']}T | ⏳{d['PENDING']})")
 
     lines.append("")
     lines.append("📌 **آخر 5 صفقات:**")
