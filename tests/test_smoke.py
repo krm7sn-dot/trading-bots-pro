@@ -121,18 +121,22 @@ def test_stats_report_ties_separately_for_both_bots():
         assert "tot_decisive = tot_w + tot_l" in source
 
 
-def test_tracker_selects_only_completed_candle_containing_expiry():
+def test_tracker_uses_last_completed_minute_at_or_before_expiry():
     tracker = load("tracker_candle_test", ROOT / "gold_bot" / "signal_tracker.py")
-    expiry = 10_000
+    expiry = 10_000  # 02:46:40 UTC
     values = [
+        {"datetime": "1970-01-01 02:44:00", "close": "100"},
         {"datetime": "1970-01-01 02:45:00", "close": "101"},
-        {"datetime": "1970-01-01 02:50:00", "close": "102"},
-        {"datetime": "1970-01-01 02:55:00", "close": "103"},
+        {"datetime": "1970-01-01 02:46:00", "close": "102"},
+        {"datetime": "1970-01-01 02:47:00", "close": "103"},
     ]
-    # 10,000 seconds is 02:46:40 UTC: the 02:45–02:50 bar contains expiry.
+    # 02:46–02:47 closes after expiry and must not be used (no future leakage).
     assert tracker._select_expiry_candle(values, expiry, 10_300, "5m") == 101.0
-    # A candle that has not fully closed must never be used as an outcome.
-    assert tracker._select_expiry_candle(values, expiry, 10_100, "5m") == 0.0
+    # A bar that has not completed by evaluation time cannot be used.
+    assert tracker._select_expiry_candle(values, expiry, 9_890, "5m") == 0.0
+    # Old data (e.g. a weekend/market closure) must produce NO_DATA.
+    stale = [{"datetime": "1970-01-01 02:40:00", "close": "99"}]
+    assert tracker._select_expiry_candle(stale, expiry, 10_300, "5m") == 0.0
 
 
 def test_monthly_expiry_uses_calendar_month():
