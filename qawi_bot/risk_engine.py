@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 from pathlib import Path
@@ -79,7 +80,7 @@ def calculate_daily_risk(
             exit_price = float(exit_price)
         except (TypeError, ValueError):
             continue
-        if entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
+        if not math.isfinite(entry) or not math.isfinite(exit_price) or entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
             continue
         cfg = costs.get(symbol) if isinstance(costs, dict) else None
         if not isinstance(cfg, dict):
@@ -91,7 +92,7 @@ def calculate_daily_risk(
         except (KeyError, TypeError, ValueError):
             unpriced.add(str(symbol))
             continue
-        if spread_price < 0 or commission_bps < 0:
+        if not math.isfinite(spread_price) or not math.isfinite(commission_bps) or spread_price < 0 or commission_bps < 0:
             unpriced.add(str(symbol))
             continue
 
@@ -149,7 +150,7 @@ def evaluate_daily_risk(
     raw_costs = costs_json if costs_json is not None else os.environ.get("RISK_COSTS_JSON", "{}")
     try:
         costs = json.loads(raw_costs)
-        if not isinstance(costs, dict) or limit <= 0:
+        if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
             raise ValueError("invalid risk configuration")
         current = int(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp())
         day_start = int(
@@ -167,10 +168,11 @@ def evaluate_daily_risk(
                     FROM signal_events
                     WHERE event_type='SIGNAL_EVALUATED'
                       AND event_ts>=?
+                      AND event_ts<?
                       AND bot IN ({placeholders})
                       AND result IN ('WIN','LOSS','TIE')
                     ORDER BY event_ts, event_id""",
-                (day_start, *bot_names),
+                (day_start, day_start + 86400, *bot_names),
             ).fetchall()
         report = calculate_daily_risk(rows, costs, limit)
         missing_required = []
@@ -179,7 +181,7 @@ def evaluate_daily_risk(
             try:
                 spread = float(cfg["spread_price"])
                 commission = float(cfg["commission_bps_round_turn"])
-                if spread < 0 or commission < 0:
+                if not math.isfinite(spread) or not math.isfinite(commission) or spread < 0 or commission < 0:
                     raise ValueError("negative costs")
             except (KeyError, TypeError, ValueError):
                 missing_required.append(symbol)
