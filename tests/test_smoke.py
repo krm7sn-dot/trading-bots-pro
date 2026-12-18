@@ -145,3 +145,63 @@ def test_monthly_expiry_uses_calendar_month():
     start = int(dt.datetime(2026, 1, 31, 12, tzinfo=dt.timezone.utc).timestamp())
     end = dt.datetime.fromtimestamp(tracker._expiry_timestamp(start, "1M"), tz=dt.timezone.utc)
     assert end == dt.datetime(2026, 2, 28, 12, tzinfo=dt.timezone.utc)
+
+
+def test_expiry_candle_boundaries_match_for_both_trackers():
+    import datetime as dt
+
+    expiry = int(dt.datetime(2026, 12, 18, 0, 44, tzinfo=dt.timezone.utc).timestamp())
+    now = expiry + 63
+    candles = [
+        {"datetime": "2026-12-18 00:42:00", "close": "100"},
+        {"datetime": "2026-12-18 00:43:00", "close": "101"},
+        {"datetime": "2026-12-18 00:44:00", "close": "999"},
+    ]
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(f"{bot}_expiry_boundary_test", ROOT / bot / "signal_tracker.py")
+        # The 00:44 bar closes after expiry and must never leak into the result.
+        assert tracker._select_expiry_candle(candles, expiry, now, "5m") == 101.0
+        assert tracker._select_expiry_candle(candles, expiry, expiry + 30, "5m") == 0.0
+
+
+def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkeypatch):
+    cases = (
+        ("CALL", 100.0, 101.0, "WIN"),
+        ("CALL", 100.0, 99.0, "LOSS"),
+        ("PUT", 100.0, 99.0, "WIN"),
+        ("PUT", 100.0, 101.0, "LOSS"),
+        ("CALL", 100.0, 100.0, "TIE"),
+        ("CALL", 100.0, 0.0, "NO_DATA"),
+        ("PUT", 0.0, 99.0, "NO_DATA"),
+    )
+    for bot in ("gold_bot", "qawi_bot"):
+        for index, (direction, entry, exit_price, expected) in enumerate(cases):
+            tracker = load(
+                f"{bot}_evaluation_{index}_test",
+                ROOT / bot / "signal_tracker.py",
+            )
+            monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-{index}.sqlite3")
+            monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+            monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
+            monkeypatch.setattr(
+                tracker, "_fetch_td_expiry_close",
+                lambda symbol, tf, expiry, price=exit_price: price,
+            )
+            tracker.init_db()
+            with tracker._connect() as conn:
+                cursor = conn.execute(
+                    "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (9000, bot, "TEST", "5m", direction, entry, "PENDING"),
+                )
+                row_id = cursor.lastrowid
+
+            tracker._evaluate_after_expiry(
+                row_id, "TEST", "5m", direction, entry, 10_000
+            )
+            with tracker._connect() as conn:
+                row = conn.execute(
+                    "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
+                ).fetchone()
+            assert row[1] == expected, (bot, direction, entry, exit_price, row)
+            assert row[0] == (exit_price if exit_price > 0 else None)
