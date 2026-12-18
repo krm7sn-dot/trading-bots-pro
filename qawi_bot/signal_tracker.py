@@ -361,6 +361,92 @@ def init_db():
         columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
         if "decision_ts" not in columns:
             conn.execute("ALTER TABLE signals ADD COLUMN decision_ts INTEGER")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS signal_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                signal_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                event_ts INTEGER NOT NULL,
+                quote_ts INTEGER,
+                decision_ts INTEGER,
+                bot TEXT,
+                symbol TEXT,
+                tf TEXT,
+                direction TEXT,
+                entry_price REAL,
+                exit_price REAL,
+                result TEXT,
+                reason TEXT
+            )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_signal_events_signal_time "
+            "ON signal_events(signal_id, event_ts, event_id)"
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS signal_events_no_update
+               BEFORE UPDATE ON signal_events
+               BEGIN SELECT RAISE(ABORT, 'signal_events is append-only'); END"""
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS signal_events_no_delete
+               BEFORE DELETE ON signal_events
+               BEGIN SELECT RAISE(ABORT, 'signal_events is append-only'); END"""
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS signals_event_after_insert
+               AFTER INSERT ON signals
+               BEGIN
+                   INSERT INTO signal_events(
+                       signal_id, event_type, event_ts, quote_ts, decision_ts,
+                       bot, symbol, tf, direction, entry_price, exit_price,
+                       result, reason
+                   ) VALUES (
+                       NEW.id, 'SIGNAL_RECORDED',
+                       CAST(strftime('%s','now') AS INTEGER), NEW.ts,
+                       NEW.decision_ts, NEW.bot, NEW.symbol, NEW.tf,
+                       NEW.direction, NEW.entry_price, NEW.exit_price,
+                       NEW.result, NEW.reason
+                   );
+               END"""
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS signals_event_after_evaluation
+               AFTER UPDATE OF exit_price, result ON signals
+               WHEN OLD.exit_price IS NOT NEW.exit_price
+                 OR OLD.result IS NOT NEW.result
+               BEGIN
+                   INSERT INTO signal_events(
+                       signal_id, event_type, event_ts, quote_ts, decision_ts,
+                       bot, symbol, tf, direction, entry_price, exit_price,
+                       result, reason
+                   ) VALUES (
+                       NEW.id, 'SIGNAL_EVALUATED',
+                       CAST(strftime('%s','now') AS INTEGER), NEW.ts,
+                       NEW.decision_ts, NEW.bot, NEW.symbol, NEW.tf,
+                       NEW.direction, NEW.entry_price, NEW.exit_price,
+                       NEW.result, NEW.reason
+                   );
+               END"""
+        )
+        # Preserve a one-time snapshot of rows that predate the event ledger.
+        conn.execute(
+            """INSERT INTO signal_events(
+                   signal_id, event_type, event_ts, quote_ts, decision_ts,
+                   bot, symbol, tf, direction, entry_price, exit_price,
+                   result, reason
+               )
+               SELECT s.id, 'LEGACY_SNAPSHOT',
+                      CAST(strftime('%s','now') AS INTEGER), s.ts,
+                      s.decision_ts, s.bot, s.symbol, s.tf, s.direction,
+                      s.entry_price, s.exit_price, s.result, s.reason
+               FROM signals AS s
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM signal_events AS e
+                   WHERE e.signal_id = s.id
+                     AND e.event_type = 'LEGACY_SNAPSHOT'
+               )"""
+        )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
         conn.execute("CREATE TABLE IF NOT EXISTS signal_evaluation_claims (signal_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, lease_until INTEGER NOT NULL)")
