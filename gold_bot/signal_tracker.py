@@ -5,6 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
+import uuid
 import time
 import urllib.parse
 import urllib.request
@@ -172,30 +173,66 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
         return 0.0
 
 
+_EVALUATION_LEASE_SECONDS = 120
+
+def _claim_evaluation(row_id: int):
+    """Atomically claim one pending evaluation."""
+    now = int(time.time())
+    token = f"{os.getpid()}:{threading.get_ident()}:{uuid.uuid4().hex}"
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT result FROM signals WHERE id=?", (row_id,)).fetchone()
+        if not row or row[0] != "PENDING":
+            return None, 0, True
+        claim = conn.execute("SELECT owner, lease_until FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
+        if claim and int(claim[1]) > now:
+            return None, max(1, int(claim[1]) - now), False
+        conn.execute("INSERT OR REPLACE INTO signal_evaluation_claims(signal_id, owner, lease_until) VALUES(?,?,?)",
+                     (row_id, token, now + _EVALUATION_LEASE_SECONDS))
+    return token, 0, False
+
+
+def _complete_evaluation(row_id: int, token: str, exit_price: float, result: str) -> bool:
+    """Commit only when this worker still owns the evaluation lease."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        claim = conn.execute("SELECT owner FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
+        if not claim or claim[0] != token:
+            return False
+        cursor = conn.execute("UPDATE signals SET exit_price=?, result=? WHERE id=? AND result='PENDING'",
+                              (exit_price if exit_price > 0 else None, result, row_id))
+        conn.execute("DELETE FROM signal_evaluation_claims WHERE signal_id=? AND owner=?", (row_id, token))
+        return cursor.rowcount == 1
+
+
 def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
-    # Wait for the first completed minute after expiry to be published. The
-    # evaluator still selects only a minute bar whose close is <= expiry.
     wait = max(0, expiry_ts + 63 - int(time.time()))
     if wait:
         time.sleep(wait)
-    exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
-    if exit_price <= 0 or entry_price <= 0:
-        result = "NO_DATA"
-    elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price):
-        result = "WIN"
-    elif exit_price == entry_price:
-        result = "TIE"
-    else:
-        result = "LOSS"
-    try:
-        with _connect() as conn:
-            conn.execute(
-                "UPDATE signals SET exit_price=?, result=? WHERE id=? AND result='PENDING'",
-                (exit_price if exit_price > 0 else None, result, row_id),
-            )
-        logging.info("Signal #%s %s %s -> %s", row_id, symbol, direction, result)
-    except Exception:
-        logging.exception("Could not update signal #%s", row_id)
+    while True:
+        token, retry_after, done = _claim_evaluation(row_id)
+        if done:
+            return
+        if token is None:
+            time.sleep(max(1, min(retry_after, 30)))
+            continue
+        try:
+            exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
+            if exit_price <= 0 or entry_price <= 0:
+                result = "NO_DATA"
+            elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price):
+                result = "WIN"
+            elif exit_price == entry_price:
+                result = "TIE"
+            else:
+                result = "LOSS"
+            if _complete_evaluation(row_id, token, exit_price, result):
+                logging.info("Signal #%s %s %s -> %s", row_id, symbol, direction, result)
+            else:
+                logging.info("Signal #%s evaluation claim was superseded", row_id)
+        except Exception:
+            logging.exception("Could not evaluate signal #%s", row_id)
+        return
 
 
 def init_db():
@@ -205,6 +242,7 @@ def init_db():
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_pending ON signals(result, ts)")
+        conn.execute("CREATE TABLE IF NOT EXISTS signal_evaluation_claims (signal_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, lease_until INTEGER NOT NULL)")
 
 
 def resume_pending_signals():
