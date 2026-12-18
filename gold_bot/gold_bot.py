@@ -218,7 +218,7 @@ def analyze_gold(mode: str) -> tuple[str, str]:
             final_sig = "WAIT"
 
         report = (
-            f"🏆 **تقرير الذهب الشامل (XAU/USD)**\n"
+            f"🏆 **Zaqora Gold | تقرير الذهب الشامل (XAU/USD)**\n"
             f"💰 السعر الحالي: `{price:.2f}`\n"
             f"{psych}\n\n"
             f"• فريم 5m: **{e5['signal']}** ({e5['confidence']}%)\n"
@@ -257,7 +257,7 @@ def analyze_gold(mode: str) -> tuple[str, str]:
 
     reasons_str = "\n".join(reasons_list[:5])
     report = (
-        f"🥇 **تحليل الذهب XAU/USD ({label})**\n"
+        f"🥇 **Zaqora Gold | تحليل الذهب XAU/USD ({label})**\n"
         f"💰 السعر الحالي: `{price:.2f}` | القوة: **{conf}%**\n"
         f"{psych}\n\n"
         f"{reasons_str}\n\n"
