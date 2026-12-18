@@ -1224,6 +1224,8 @@ def test_risk_engine_blocks_future_candles_and_formats_cost_report():
         assert "تكلفة السبريد" in formatted
         assert "العمولات" in formatted
         assert "أقصى تراجع تقديري" in formatted
+        assert "تكاليف سوقية قياسية تقديرية" in formatted
+        assert "الانزلاق السعري أو التبييت" in formatted
 
 
 def test_risk_engine_fails_closed_on_malformed_environment_limits(tmp_path, monkeypatch):

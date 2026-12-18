@@ -48,6 +48,10 @@ The numbers above are examples only, not broker quotes or recommendations. Repla
 
 **Accuracy boundary:** cost arithmetic is deterministic for the values configured, but it is only as accurate as those broker inputs. Fixed per-lot commissions, variable spreads, slippage, execution side, and actual fill prices require execution-level records and are not yet available. This PR does not claim to model them.
 
+### Public-platform benchmark disclosure
+
+For a multi-broker subscription platform, any shared Standard-account cost map is an explicitly **estimated market benchmark**, not a universal broker quote. User-facing net-return reports must disclose that actual costs vary by broker, account type, instrument specification, liquidity, and session. The current signal ledger does not include executable fills, slippage, swaps/financing, or user-specific fees; therefore net returns and drawdown remain estimated signal-level proxies, not verified customer P&L. The benchmark values must be versioned and periodically recalibrated against observed broker data before being presented as performance evidence.
+
 ### 4. Product names
 
 - User-facing Gold identity: **Zaqora Gold**
