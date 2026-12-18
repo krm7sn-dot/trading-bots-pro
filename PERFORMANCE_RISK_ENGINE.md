@@ -14,7 +14,7 @@ This isolated PR adds a fail-closed protection layer around the existing signal 
 ### 2. Daily loss / drawdown guard
 
 - Read only append-only `SIGNAL_EVALUATED` events for the current UTC day and the relevant bot identity.
-- Build a chronological, equal-notional signal-equity curve and calculate peak-to-trough drawdown.
+- Build a chronological signal-equity proxy using a fixed 1x starting-equity notional per evaluated signal (no compounding) and calculate peak-to-trough drawdown.
 - Default threshold: `RISK_MAX_DAILY_DRAWDOWN_PCT=2.0`.
 - Missing ledger data, invalid configuration, or a breached threshold returns WAIT and blocks recording/sending a directional signal.
 - The gate runs after the existing local validator and immediately before recording/sending, including Gold radar and FX OCR paths.
