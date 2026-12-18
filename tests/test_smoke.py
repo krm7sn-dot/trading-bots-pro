@@ -1060,3 +1060,180 @@ def test_signal_event_ledger_backfills_legacy_rows_once(tmp_path, monkeypatch):
         assert len(rows) == 1
         assert rows[0][0] == "LEGACY_SNAPSHOT"
         assert rows[0][1:] == (1000, "PENDING")
+
+
+def test_risk_engine_rejects_stale_or_invalid_closed_candles():
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+    fresh_ts = dt.datetime.fromtimestamp(now - 120, dt.timezone.utc).isoformat()
+    stale_ts = dt.datetime.fromtimestamp(now - 900, dt.timezone.utc).isoformat()
+
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_freshness", ROOT / bot / "risk_engine.py")
+        assert risk.check_candle_freshness(
+            [{"datetime": fresh_ts}, {"datetime": fresh_ts}], "1m", now=now
+        )[0] is True
+        assert risk.check_candle_freshness(
+            [{"datetime": stale_ts}, {"datetime": stale_ts}], "1m", now=now
+        )[0] is False
+        assert risk.check_candle_freshness(
+            [{"datetime": "not-a-date"}, {"datetime": fresh_ts}], "1m", now=now
+        )[0] is False
+        assert risk.check_candle_freshness(
+            [{"datetime": fresh_ts}], "1m", now=now
+        )[0] is False
+
+
+def test_risk_engine_cost_math_and_daily_drawdown_fail_closed():
+    costs = {
+        "EUR/USD": {
+            "spread_price": 0.0001,
+            "commission_bps_round_turn": 1.0,
+        }
+    }
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_math", ROOT / bot / "risk_engine.py")
+        win = risk.calculate_daily_risk(
+            [("EUR/USD", "CALL", 1.10, 1.11, "WIN")],
+            costs,
+            max_drawdown_pct=5.0,
+        )
+        assert win["allowed"] is True
+        assert round(win["gross_return_pct"], 4) == 0.9091
+        assert round(win["spread_cost_pct"], 4) == 0.0091
+        assert round(win["commission_cost_pct"], 4) == 0.01
+        assert round(win["net_return_pct"], 4) == 0.89
+
+        loss = risk.calculate_daily_risk(
+            [("EUR/USD", "CALL", 1.10, 1.09, "LOSS")],
+            costs,
+            max_drawdown_pct=0.5,
+        )
+        assert loss["allowed"] is False
+        assert loss["max_drawdown_pct"] <= -0.5
+
+        missing = risk.calculate_daily_risk(
+            [("EUR/USD", "CALL", 1.10, 1.11, "WIN")],
+            {},
+            max_drawdown_pct=5.0,
+        )
+        assert missing["allowed"] is False
+        assert missing["costs_complete"] is False
+
+
+def test_risk_engine_requires_cost_config_even_before_first_trade(tmp_path):
+    import datetime as dt
+    import sqlite3
+
+    now = int(dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp())
+    day_start = now - (now % 86400)
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_empty_ledger", ROOT / bot / "risk_engine.py")
+        db = tmp_path / f"{bot}-empty-risk.sqlite3"
+        with sqlite3.connect(db) as conn:
+            conn.execute("""
+                CREATE TABLE signal_events (
+                    event_id INTEGER PRIMARY KEY, signal_id INTEGER, event_type TEXT,
+                    event_ts INTEGER, bot TEXT, symbol TEXT, direction TEXT,
+                    entry_price REAL, exit_price REAL, result TEXT
+                )
+            """)
+        result = risk.evaluate_daily_risk(
+            db, ("Zaqora " + ("Gold" if bot == "gold_bot" else "FX"),),
+            now=now, costs_json="{}", required_symbols=("EUR/USD",),
+        )
+        assert result["allowed"] is False
+        assert "EUR/USD" in result["reason"]
+
+
+def test_bots_integrate_freshness_risk_gates_and_product_names():
+    gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
+    forex = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+
+    assert "check_candle_freshness" in gold
+    assert "_apply_gold_risk" in gold
+    assert "Zaqora Gold" in gold
+    assert "check_candle_freshness" in forex
+    assert "_apply_forex_risk" in forex
+    assert "Zaqora FX" in forex
+    assert "Marshal.Bot جاهز!" not in forex
+
+
+def test_risk_engine_daily_ledger_filter_and_utc_drawdown(tmp_path):
+    import datetime as dt
+    import sqlite3
+
+    now = int(dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp())
+    day_start = now - (now % 86400)
+    costs = {
+        "EUR/USD": {
+            "spread_price": 0.0001,
+            "commission_bps_round_turn": 1.0,
+        }
+    }
+
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_daily_db", ROOT / bot / "risk_engine.py")
+        db = tmp_path / f"{bot}-daily-risk.sqlite3"
+        with sqlite3.connect(db) as conn:
+            conn.execute("""
+                CREATE TABLE signal_events (
+                    event_id INTEGER PRIMARY KEY, signal_id INTEGER, event_type TEXT,
+                    event_ts INTEGER, bot TEXT, symbol TEXT, direction TEXT,
+                    entry_price REAL, exit_price REAL, result TEXT
+                )
+            """)
+            conn.execute(
+                "INSERT INTO signal_events VALUES (1,1,'SIGNAL_EVALUATED',?,?,?,?,?,?,?)",
+                (day_start + 10, "Zaqora Gold" if bot == "gold_bot" else "Zaqora FX",
+                 "EUR/USD", "CALL", 1.10, 1.09, "LOSS"),
+            )
+            conn.execute(
+                "INSERT INTO signal_events VALUES (2,2,'SIGNAL_EVALUATED',?,?,?,?,?,?,?)",
+                (day_start + 20, "unrelated-bot", "EUR/USD", "CALL", 1.10, 1.11, "WIN"),
+            )
+
+        identity = "Zaqora Gold" if bot == "gold_bot" else "Zaqora FX"
+        report = risk.evaluate_daily_risk(
+            db, (identity,), now=now, max_drawdown_pct=0.5,
+            costs_json=__import__("json").dumps(costs),
+            required_symbols=("EUR/USD",),
+        )
+        assert report["trades"] == 1
+        assert report["allowed"] is False
+        assert report["max_drawdown_pct"] <= -0.5
+
+
+def test_risk_engine_blocks_future_candles_and_formats_cost_report():
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+    future = dt.datetime.fromtimestamp(now + 600, dt.timezone.utc).isoformat()
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_future", ROOT / bot / "risk_engine.py")
+        assert risk.check_candle_freshness(
+            [{"datetime": future}, {"datetime": future}], "1m", now=now
+        )[0] is False
+        report = risk.calculate_daily_risk(
+            [("EUR/USD", "CALL", 1.1, 1.11, "WIN")],
+            {"EUR/USD": {"spread_price": 0.0001, "commission_bps_round_turn": 1}},
+            max_drawdown_pct=2.0,
+        )
+        formatted = risk.format_daily_risk_report(report, "Zaqora FX")
+        assert "تكلفة السبريد" in formatted
+        assert "العمولات" in formatted
+        assert "أقصى تراجع تقديري" in formatted
+
+
+def test_risk_engine_fails_closed_on_malformed_environment_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("RISK_MAX_DAILY_DRAWDOWN_PCT", "not-a-number")
+    monkeypatch.setenv("RISK_COSTS_JSON", "{}")
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_bad_env", ROOT / bot / "risk_engine.py")
+        result = risk.evaluate_daily_risk(
+            tmp_path / f"{bot}-missing.sqlite3",
+            ("Zaqora Gold" if bot == "gold_bot" else "Zaqora FX",),
+        )
+        assert result["allowed"] is False
+        assert "Risk data/configuration unavailable" in result["reason"]

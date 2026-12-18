@@ -1,0 +1,226 @@
+"""Fail-closed freshness and signal-level daily risk controls.
+
+The daily equity curve is an equal-notional signal proxy, not broker account P&L.
+It must not be represented as actual portfolio drawdown until execution fills,
+position sizes, contract multipliers and broker charges are recorded.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import os
+import sqlite3
+from pathlib import Path
+
+BAGHDAD = dt.timezone(dt.timedelta(hours=3))
+TF_SECONDS = {
+    "1m": 60, "1min": 60, "5m": 300, "5min": 300,
+    "15m": 900, "15min": 900, "30m": 1800, "30min": 1800,
+    "1h": 3600, "1H": 3600, "4h": 14400, "4H": 14400,
+    "1d": 86400, "1D": 86400, "1day": 86400,
+    "1w": 604800, "1W": 604800, "1week": 604800,
+    "1M": 2592000, "1month": 2592000,
+}
+
+
+def _candle_start_ts(candle: dict) -> float | None:
+    raw = candle.get("datetime") or candle.get("date")
+    if not raw:
+        return None
+    try:
+        value = dt.datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=BAGHDAD)
+        return value.timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def check_candle_freshness(
+    candles: list[dict],
+    timeframe: str,
+    now: float | None = None,
+    max_age_seconds: float | None = None,
+) -> tuple[bool, str]:
+    """Validate the last CLOSED candle (the penultimate provider bar)."""
+    interval = TF_SECONDS.get(str(timeframe))
+    if interval is None:
+        return False, "Unsupported timeframe for freshness validation."
+    if not isinstance(candles, list) or len(candles) < 2:
+        return False, "Not enough candles to verify the last closed bar."
+    candle_ts = _candle_start_ts(candles[-2])
+    if candle_ts is None:
+        return False, "Last closed candle has no valid timestamp."
+    current = float(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp())
+    age = current - candle_ts
+    allowed_age = float(max_age_seconds if max_age_seconds is not None else interval * 2 + 60)
+    if age < -60:
+        return False, "Last closed candle timestamp is in the future."
+    if age > allowed_age:
+        return False, f"Stale market data: last closed {timeframe} candle is {int(age)}s old."
+    return True, "Market data freshness OK."
+
+
+def calculate_daily_risk(
+    rows: list[tuple],
+    costs: dict,
+    max_drawdown_pct: float = 2.0,
+) -> dict:
+    """Calculate equal-notional signal-proxy equity, net of configured costs."""
+    equity = peak = 1.0
+    max_drawdown = 0.0
+    gross_total = spread_total = commission_total = net_total = 0.0
+    unpriced = set()
+    processed = 0
+
+    for symbol, direction, entry, exit_price, result in rows:
+        try:
+            entry = float(entry)
+            exit_price = float(exit_price)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(entry) or not math.isfinite(exit_price) or entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
+            continue
+        cfg = costs.get(symbol) if isinstance(costs, dict) else None
+        if not isinstance(cfg, dict):
+            unpriced.add(str(symbol))
+            continue
+        try:
+            spread_price = float(cfg["spread_price"])
+            commission_bps = float(cfg["commission_bps_round_turn"])
+        except (KeyError, TypeError, ValueError):
+            unpriced.add(str(symbol))
+            continue
+        if not math.isfinite(spread_price) or not math.isfinite(commission_bps) or spread_price < 0 or commission_bps < 0:
+            unpriced.add(str(symbol))
+            continue
+
+        gross = ((exit_price - entry) if direction == "CALL" else (entry - exit_price)) / entry * 100.0
+        spread_pct = spread_price / entry * 100.0
+        commission_pct = commission_bps / 100.0
+        net = gross - spread_pct - commission_pct
+        gross_total += gross
+        spread_total += spread_pct
+        commission_total += commission_pct
+        net_total += net
+        equity = max(0.0, equity + net / 100.0)
+        peak = max(peak, equity)
+        drawdown = (equity / peak - 1.0) * 100.0 if peak else -100.0
+        max_drawdown = min(max_drawdown, drawdown)
+        processed += 1
+
+    costs_complete = not unpriced
+    allowed = costs_complete and max_drawdown > -abs(float(max_drawdown_pct))
+    if not costs_complete:
+        reason = "Missing/invalid cost configuration for: " + ", ".join(sorted(unpriced))
+    elif not allowed:
+        reason = f"Daily signal-proxy drawdown limit reached ({max_drawdown:.3f}%)."
+    else:
+        reason = "Daily risk limits OK."
+    return {
+        "allowed": allowed,
+        "reason": reason,
+        "trades": processed,
+        "gross_return_pct": gross_total,
+        "spread_cost_pct": spread_total,
+        "commission_cost_pct": commission_total,
+        "net_return_pct": net_total,
+        "max_drawdown_pct": max_drawdown,
+        "costs_complete": costs_complete,
+        "unpriced_symbols": sorted(unpriced),
+        "max_daily_drawdown_pct": abs(float(max_drawdown_pct)),
+    }
+
+
+def evaluate_daily_risk(
+    db_path: str | Path,
+    bot_names: tuple[str, ...],
+    now: int | None = None,
+    max_drawdown_pct: float | None = None,
+    costs_json: str | None = None,
+    required_symbols: tuple[str, ...] = (),
+) -> dict:
+    """Read today's evaluated events and fail closed if the ledger is unavailable."""
+    limit = 2.0
+    raw_costs = costs_json if costs_json is not None else (os.environ.get("RISK_COSTS_JSON") or "{}")
+    try:
+        limit = float(
+            max_drawdown_pct
+            if max_drawdown_pct is not None
+            else (os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT") or "2.0")
+        )
+        costs = json.loads(raw_costs)
+        if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
+            raise ValueError("invalid risk configuration")
+        current = int(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp())
+        day_start = int(
+            dt.datetime.fromtimestamp(current, dt.timezone.utc)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .timestamp()
+        )
+        if not bot_names:
+            raise ValueError("bot identity is required")
+        placeholders = ",".join("?" for _ in bot_names)
+        uri = Path(db_path).expanduser().resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=5) as conn:
+            rows = conn.execute(
+                f"""SELECT symbol, direction, entry_price, exit_price, result
+                    FROM signal_events
+                    WHERE event_type='SIGNAL_EVALUATED'
+                      AND event_ts>=?
+                      AND event_ts<?
+                      AND bot IN ({placeholders})
+                      AND result IN ('WIN','LOSS','TIE')
+                    ORDER BY event_ts, event_id""",
+                (day_start, day_start + 86400, *bot_names),
+            ).fetchall()
+        report = calculate_daily_risk(rows, costs, limit)
+        missing_required = []
+        for symbol in required_symbols:
+            cfg = costs.get(symbol) if isinstance(costs, dict) else None
+            try:
+                spread = float(cfg["spread_price"])
+                commission = float(cfg["commission_bps_round_turn"])
+                if not math.isfinite(spread) or not math.isfinite(commission) or spread < 0 or commission < 0:
+                    raise ValueError("negative costs")
+            except (KeyError, TypeError, ValueError):
+                missing_required.append(symbol)
+        if missing_required:
+            report["allowed"] = False
+            report["costs_complete"] = False
+            report["unpriced_symbols"] = sorted(set(report["unpriced_symbols"]) | set(missing_required))
+            report["reason"] = "Missing/invalid cost configuration for: " + ", ".join(sorted(missing_required))
+        return report
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, json.JSONDecodeError) as exc:
+        return {
+            "allowed": False,
+            "reason": f"Risk data/configuration unavailable ({type(exc).__name__}); signal blocked.",
+            "trades": 0,
+            "gross_return_pct": 0.0,
+            "spread_cost_pct": 0.0,
+            "commission_cost_pct": 0.0,
+            "net_return_pct": 0.0,
+            "max_drawdown_pct": 0.0,
+            "costs_complete": False,
+            "unpriced_symbols": [],
+            "max_daily_drawdown_pct": limit,
+        }
+
+
+def format_daily_risk_report(report: dict, bot_name: str) -> str:
+    if not report.get("costs_complete") or report.get("trades", 0) == 0:
+        cost_status = "غير مثبت — يلزم ضبط RISK_COSTS_JSON والتحقق من تكاليف الرموز"
+    else:
+        cost_status = "مكتمل حسابياً وفق إعدادات التكلفة المدخلة"
+    return (
+        f"\n\n📉 {bot_name} — ملخص المخاطر اليومي (UTC)\n"
+        f"الصفقات المقيمة: {report.get('trades', 0)}\n"
+        f"العائد الإجمالي: {report.get('gross_return_pct', 0.0):.4f}%\n"
+        f"تكلفة السبريد: {report.get('spread_cost_pct', 0.0):.4f}%\n"
+        f"العمولات: {report.get('commission_cost_pct', 0.0):.4f}%\n"
+        f"العائد بعد التكاليف: {report.get('net_return_pct', 0.0):.4f}%\n"
+        f"أقصى تراجع تقديري: {report.get('max_drawdown_pct', 0.0):.4f}%\n"
+        f"حالة بيانات التكاليف: {cost_status}\n"
+        "تنبيه: هذا قياس إشارات متساوية الحجم، وليس P&L لحساب وسيط."
+    )

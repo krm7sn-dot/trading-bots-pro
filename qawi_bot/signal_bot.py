@@ -1,4 +1,5 @@
 from signal_tracker import DB_PATH, record_signal
+from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from ai_validator import verify_signal_with_gemini
 import asyncio
 import sys, os, logging
@@ -110,6 +111,15 @@ import time
 _CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
 CACHE_SECONDS = 5
 
+
+def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, str]:
+    if direction not in ("CALL", "PUT"):
+        return direction, report
+    risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"), required_symbols=(symbol,))
+    if not risk["allowed"]:
+        return "WAIT", report + "\n\n⛔ Zaqora FX — حظر المخاطر: " + risk["reason"]
+    return direction, report + format_daily_risk_report(risk, "Zaqora FX")
+
 def adx(closed: list[dict], period: int = 14) -> float:
     if len(closed) < period + 2:
         return 0.0
@@ -193,8 +203,10 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     ttl = 10 if is_scalp else CACHE_SECONDS
     now = time.monotonic()
     if cache_key in _CACHE and (now - _CACHE[cache_key][0]) < ttl:
-        _, direction, note = _CACHE[cache_key]
-        return direction, note
+        _, cached_direction, cached_note = _CACHE[cache_key]
+        if cached_direction not in ("CALL", "PUT"):
+            return cached_direction, cached_note
+        # Re-fetch directional cache entries before they can pass a risk gate.
 
     params = urllib.parse.urlencode({
         "symbol": pair,
@@ -211,6 +223,9 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
         return "WAIT", data.get("message", "تعذر جلب شموع كافية حالياً.")
 
     candles_ltf = list(reversed(data["values"]))
+    fresh, freshness_reason = check_candle_freshness(candles_ltf, api_interval)
+    if not fresh:
+        return "WAIT", "⛔ Zaqora FX: " + freshness_reason
     last_closed = candles_ltf[-2]
     if is_scalp:
         analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_ltf)
@@ -219,6 +234,9 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
         candles_h4 = _fetch_h4_candles(pair, now)
         if not candles_h4:
             return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
+        fresh, freshness_reason = check_candle_freshness(candles_h4, "4h")
+        if not fresh:
+            return "WAIT", "⛔ Zaqora FX: " + freshness_reason
         if fn.is_pair_in_news_danger(pair, 20):
             return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
         ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_forex()
@@ -349,7 +367,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     pair = context.user_data.setdefault("pair", DEFAULT_PAIR)
     await update.message.reply_text(
-        f"🤖 Marshal.Bot جاهز!\n📊 الزوج الحالي: {_pair_with_flags(pair)}\nاختر الفريم من الأزرار بالأسفل:",
+        f"🤖 Zaqora FX جاهز!\n📊 الزوج الحالي: {_pair_with_flags(pair)}\nاختر الفريم من الأزرار بالأسفل:",
         reply_markup=timeframes_reply_keyboard(pair),
     )
 
@@ -417,8 +435,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         direction, note = await asyncio.to_thread(get_signal, pair, timeframe)
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
+        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Marshal.Bot", pair, timeframe, direction, note, int(time.time()))
+            bg(record_signal, "Zaqora FX", pair, timeframe, direction, note, int(time.time()))
     except Exception as exc:
         # Never log exception text or traceback: provider URLs may contain API credentials.
         logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)
@@ -517,8 +536,9 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     direction, note = await asyncio.to_thread(get_signal, best_pair, "1min")
     if direction in ("CALL", "PUT"):
         direction = await asyncio.to_thread(verify_signal_with_gemini, best_pair, "1min", direction, note)
+    direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, best_pair)
     if direction in ("CALL", "PUT"):
-        bg(record_signal, "Marshal.Bot_OCR", best_pair, "1min", direction, note, int(time.time()))
+        bg(record_signal, "Zaqora FX", best_pair, "1min", direction, note, int(time.time()))
     await update.message.reply_text(
         f"الأزواج الحقيقية المقروءة: {summary}\n"
         f"الاختيار الأعلى عائداً: {best_pair}"
@@ -575,8 +595,9 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         direction, note = await asyncio.to_thread(get_signal, pair, tf)
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, tf, direction, note)
+        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Marshal.Bot", pair, tf, direction, note, int(time.time()))
+            bg(record_signal, "Zaqora FX", pair, tf, direction, note, int(time.time()))
         sid = stickers.get(direction, "")
         kb = timeframes_reply_keyboard(pair)
         if direction in ("CALL", "PUT", "WAIT") and sid:
@@ -665,6 +686,8 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for b, sym, tf, dr, ep, xp, r in last5:
         lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
 
+    daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"))
+    lines.append(format_daily_risk_report(daily_risk, "Zaqora FX"))
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 def main() -> None:
