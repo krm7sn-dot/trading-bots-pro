@@ -524,6 +524,8 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for b, sym, tf, dr, ep, xp, r in last5:
         lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
 
+    daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"))
+    lines.append(format_daily_risk_report(daily_risk, "Zaqora Gold"))
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 if __name__ == "__main__":
