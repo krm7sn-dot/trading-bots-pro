@@ -134,7 +134,7 @@ def _fetch_td_live_price(symbol: str) -> float:
             data = json.loads(resp.read().decode("utf-8"))
         return float(data["price"]) if data.get("price") is not None else 0.0
     except Exception as exc:
-        logging.warning("Twelve Data entry price fetch failed for %s: %s", symbol, exc)
+        logging.warning("Twelve Data entry price fetch failed for %s (%s)", symbol, type(exc).__name__)
         return 0.0
 
 
@@ -168,7 +168,7 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
             return 0.0
         return _select_expiry_candle(values, expiry_ts, int(time.time()), tf)
     except Exception as exc:
-        logging.warning("Twelve Data expiry candle fetch failed for %s %s: %s", symbol, tf, exc)
+        logging.warning("Twelve Data expiry candle fetch failed for %s %s (%s)", symbol, tf, type(exc).__name__)
         return 0.0
 
 
@@ -237,8 +237,8 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
                     exit_price = _fetch_td_expiry_close(symbol, tf, expiry_ts)
                 except Exception as exc:
                     logging.warning(
-                        "Expiry-price attempt %s/3 failed for signal #%s: %s",
-                        attempt + 1, row_id, exc,
+                        "Expiry-price attempt %s/3 failed for signal #%s (%s)",
+                        attempt + 1, row_id, type(exc).__name__,
                     )
                     exit_price = 0.0
                 if exit_price > 0:
@@ -259,14 +259,14 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
             else:
                 logging.info("Signal #%s evaluation claim was superseded", row_id)
         except Exception:
-            logging.exception("Could not evaluate signal #%s", row_id)
+            logging.error("Could not evaluate signal #%s (%s)", row_id, type(exc).__name__)
             # Do not leave a live lease behind after a database/worker error.
             # Retry a few times with backoff; after that the still-PENDING row
             # remains recoverable by resume_pending_signals() on next startup.
             try:
                 _release_evaluation(row_id, token)
             except Exception:
-                logging.exception("Could not release evaluation lease for signal #%s", row_id)
+                logging.error("Could not release evaluation lease for signal #%s (%s)", row_id, type(exc).__name__)
             unexpected_failures += 1
             if unexpected_failures >= 3:
                 logging.error("Signal #%s remains PENDING for recovery on next startup", row_id)
