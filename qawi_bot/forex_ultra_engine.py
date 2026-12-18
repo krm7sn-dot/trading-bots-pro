@@ -1,7 +1,7 @@
 import datetime
 import numpy as np
 
-class GoldUltraEngine:
+class ForexUltraEngine:
     def __init__(self, candles_ltf: list, candles_h4: list, dxy_candles: list = None):
         self._data_error = None
         self.has_real_vol = False
@@ -240,7 +240,7 @@ class GoldUltraEngine:
         buy_pct = (b_vol / max(b_vol + s_vol, 1e-7)) * 100.0
         return {"poc": round(poc, 5), "buy_pct": round(float(buy_pct), 1)}
 
-    def evaluate_gold(self) -> dict:
+    def evaluate_forex(self) -> dict:
         if self._data_error:
             return {
                 "signal": "WAIT",

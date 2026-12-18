@@ -2,7 +2,7 @@ from signal_tracker import DB_PATH, record_signal
 from ai_validator import verify_signal_with_gemini
 import asyncio
 import sys, os, logging
-from forex_ultra_engine import GoldUltraEngine as ForexUltraEngine
+from forex_ultra_engine import ForexUltraEngine
 import forex_news as fn
 import json
 import os
@@ -207,7 +207,7 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
-    if "values" not in data or len(data["values"]) < 35:
+    if "values" not in data or len(data["values"]) < 62:
         return "WAIT", data.get("message", "تعذر جلب شموع كافية حالياً.")
 
     candles_ltf = list(reversed(data["values"]))
@@ -221,7 +221,7 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
             return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
         if fn.is_pair_in_news_danger(pair, 20):
             return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
-        ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_gold()
+        ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_forex()
 
     direction = ultra.get("signal", "WAIT")
     confidence = ultra.get("confidence", 0)

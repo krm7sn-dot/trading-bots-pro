@@ -104,7 +104,10 @@ def test_analysis_engines_accept_ohlc_sample():
         ("qawi_bot", "forex_ultra_engine.py", "pro_analyzer.py"),
     ):
         engine = load(f"{bot}_engine_test", ROOT / bot / engine_file)
-        result = engine.GoldUltraEngine(candles, candles).evaluate_gold()
+        class_name = "GoldUltraEngine" if bot == "gold_bot" else "ForexUltraEngine"
+        method_name = "evaluate_gold" if bot == "gold_bot" else "evaluate_forex"
+        engine_class = getattr(engine, class_name)
+        result = getattr(engine_class(candles, candles), method_name)()
         assert isinstance(result, dict)
         assert result.get("signal") in {"CALL", "PUT", "WAIT"}
         analyzer = load(f"{bot}_analyzer_test", ROOT / bot / analyzer_file)
@@ -133,26 +136,30 @@ def test_engines_validate_candles_and_preserve_ltf_volume():
         ("qawi_bot", "forex_ultra_engine.py"),
     ):
         engine_module = load(f"{bot}_validation_test", ROOT / bot / engine_file)
+        class_name = "GoldUltraEngine" if bot == "gold_bot" else "ForexUltraEngine"
+        method_name = "evaluate_gold" if bot == "gold_bot" else "evaluate_forex"
+        engine_class = getattr(engine_module, class_name)
+        evaluate = lambda instance: getattr(instance, method_name)()
 
-        engine = engine_module.GoldUltraEngine(candles, no_volume, no_volume)
+        engine = engine_class(candles, no_volume, no_volume)
         assert engine.has_real_vol is True
 
-        short = engine_module.GoldUltraEngine(candles[:20], candles)
-        assert short.evaluate_gold()["signal"] == "WAIT"
+        short = engine_class(candles[:20], candles)
+        assert evaluate(short)["signal"] == "WAIT"
 
-        missing_h4 = engine_module.GoldUltraEngine(candles, [])
-        result = missing_h4.evaluate_gold()
+        missing_h4 = engine_class(candles, [])
+        result = evaluate(missing_h4)
         assert result["signal"] == "WAIT"
 
         malformed = [dict(c) for c in candles]
         malformed[10]["high"] = malformed[10]["low"] - 1
-        invalid = engine_module.GoldUltraEngine(malformed, candles)
-        assert invalid.evaluate_gold()["signal"] == "WAIT"
+        invalid = engine_class(malformed, candles)
+        assert evaluate(invalid)["signal"] == "WAIT"
 
         negative_volume = [dict(c) for c in candles]
         negative_volume[5]["volume"] = -1
-        invalid_volume = engine_module.GoldUltraEngine(negative_volume, candles)
-        assert invalid_volume.evaluate_gold()["signal"] == "WAIT"
+        invalid_volume = engine_class(negative_volume, candles)
+        assert evaluate(invalid_volume)["signal"] == "WAIT"
 
 
 def test_env_examples_are_tracked_and_secret_free():
@@ -825,12 +832,15 @@ def test_engines_reject_mixed_volume_for_directional_scoring(monkeypatch):
         ("qawi_bot", "forex_ultra_engine.py"),
     ):
         module = load(f"{bot}_mixed_volume_test", ROOT / bot / engine_file)
+        class_name = "GoldUltraEngine" if bot == "gold_bot" else "ForexUltraEngine"
+        method_name = "evaluate_gold" if bot == "gold_bot" else "evaluate_forex"
+        engine_class = getattr(module, class_name)
         monkeypatch.setattr(
             module, "datetime",
             SimpleNamespace(datetime=FixedDateTime, timezone=dt.timezone),
         )
 
-        engine = module.GoldUltraEngine(mixed, candles)
+        engine = engine_class(mixed, candles)
         assert engine.has_real_vol is False
         assert all(engine.ltf["volume"] > 0)
 
@@ -861,7 +871,7 @@ def test_engines_reject_mixed_volume_for_directional_scoring(monkeypatch):
             "buy_pct": 60.0,
         }
 
-        result = engine.evaluate_gold()
+        result = getattr(engine, method_name)()
         assert result["signal"] == "WAIT"
         assert result["confidence"] == 50
         assert not any("فوق POC" in note for note in result["notes"])
@@ -877,3 +887,44 @@ def test_bots_reject_missing_higher_timeframe_data():
     assert "if not candles_h4:" in forex
     assert "candles_h4 = candles_ltf" not in forex
     assert "htf_candles or candles" not in gold
+
+
+def test_forex_engine_has_independent_api_and_requires_62_ltf_candles():
+    engine_path = ROOT / "qawi_bot" / "forex_ultra_engine.py"
+    bot_path = ROOT / "qawi_bot" / "signal_bot.py"
+    source = engine_path.read_text(encoding="utf-8")
+    bot_source = bot_path.read_text(encoding="utf-8")
+
+    assert "class ForexUltraEngine:" in source
+    assert "def evaluate_forex(self) -> dict:" in source
+    assert "class GoldUltraEngine:" not in source
+    assert "def evaluate_gold(self)" not in source
+    assert 'len(data["values"]) < 62' in bot_source
+    assert "ForexUltraEngine(candles_ltf, candles_h4).evaluate_forex()" in bot_source
+
+    candles = []
+    price = 100.0
+    for index in range(62):
+        opening = price
+        price += 0.2 if index % 2 else -0.1
+        candles.append({
+            "datetime": f"2026-01-{index % 28 + 1:02d}",
+            "open": opening,
+            "high": max(opening, price) + 0.4,
+            "low": min(opening, price) - 0.4,
+            "close": price,
+            "volume": 1000,
+        })
+
+    module = load("forex_minimum_test", engine_path)
+    engine_class = module.ForexUltraEngine
+
+    short = engine_class(candles[:61], candles)
+    short_result = short.evaluate_forex()
+    assert short_result["signal"] == "WAIT"
+    assert any("62" in note for note in short_result.get("notes", []))
+
+    enough_ltf = engine_class(candles, candles[:5])
+    enough_result = enough_ltf.evaluate_forex()
+    assert enough_result["signal"] == "WAIT"
+    assert any("H4" in note for note in enough_result.get("notes", []))
