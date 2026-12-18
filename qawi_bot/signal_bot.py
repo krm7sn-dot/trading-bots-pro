@@ -112,10 +112,10 @@ _CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
 CACHE_SECONDS = 5
 
 
-def _apply_forex_risk(direction: str, report: str) -> tuple[str, str]:
+def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, str]:
     if direction not in ("CALL", "PUT"):
         return direction, report
-    risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"))
+    risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"), required_symbols=(symbol,))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora FX — حظر المخاطر: " + risk["reason"]
     return direction, report + format_daily_risk_report(risk, "Zaqora FX")
@@ -435,7 +435,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         direction, note = await asyncio.to_thread(get_signal, pair, timeframe)
         if direction in ("CALL", "PUT"):
             direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
-        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note)
+        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Zaqora FX", pair, timeframe, direction, note, int(time.time()))
     except Exception as exc:
