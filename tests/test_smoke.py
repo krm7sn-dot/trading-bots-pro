@@ -140,6 +140,10 @@ def test_engines_validate_candles_and_preserve_ltf_volume():
         short = engine_module.GoldUltraEngine(candles[:20], candles)
         assert short.evaluate_gold()["signal"] == "WAIT"
 
+        missing_h4 = engine_module.GoldUltraEngine(candles, [])
+        result = missing_h4.evaluate_gold()
+        assert result["signal"] == "WAIT"
+
         malformed = [dict(c) for c in candles]
         malformed[10]["high"] = malformed[10]["low"] - 1
         invalid = engine_module.GoldUltraEngine(malformed, candles)
@@ -861,3 +865,15 @@ def test_engines_reject_mixed_volume_for_directional_scoring(monkeypatch):
         assert result["signal"] == "WAIT"
         assert result["confidence"] == 50
         assert not any("فوق POC" in note for note in result["notes"])
+
+
+def test_bots_reject_missing_higher_timeframe_data():
+    gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
+    forex = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+
+    assert "if not htf_candles:" in gold
+    assert "if not h4_candles or not d1_candles:" in gold
+    assert "GoldUltraEngine(candles, htf_candles)" in gold
+    assert "if not candles_h4:" in forex
+    assert "candles_h4 = candles_ltf" not in forex
+    assert "htf_candles or candles" not in gold

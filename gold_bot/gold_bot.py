@@ -178,10 +178,12 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         c_1h = fetch_gold_candles("1h", 70)
         if not c_5m or not c_15m or not c_1h:
             return "WAIT", "تعذر جلب بيانات الفريمات المتعددة للذهب حالياً."
+        if not h4_candles or not d1_candles:
+            return "WAIT", "بيانات H4 أو D1 غير متاحة؛ تم إيقاف التحليل المتعدد لتجنب إشارة غير موثوقة."
 
-        e5 = GoldUltraEngine(c_5m, h4_candles or c_5m).evaluate_gold()
-        e15 = GoldUltraEngine(c_15m, h4_candles or c_15m).evaluate_gold()
-        e1h = GoldUltraEngine(c_1h, d1_candles or h4_candles or c_1h).evaluate_gold()
+        e5 = GoldUltraEngine(c_5m, h4_candles).evaluate_gold()
+        e15 = GoldUltraEngine(c_15m, h4_candles).evaluate_gold()
+        e1h = GoldUltraEngine(c_1h, d1_candles).evaluate_gold()
 
         signals = [e5["signal"], e15["signal"], e1h["signal"]]
         price = float(c_5m[-1]["close"])
@@ -220,7 +222,9 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         sig, conf, reasons_list = res["signal"], res["confidence"], res["reasons"]
     else:
         htf_candles = get_htf_gold(htf_ref, now)
-        eng = GoldUltraEngine(candles, htf_candles or candles).evaluate_gold()
+        if not htf_candles:
+            return "WAIT", f"بيانات الفريم الأعلى ({htf_ref}) غير متاحة؛ تعذر تأكيد الإشارة."
+        eng = GoldUltraEngine(candles, htf_candles).evaluate_gold()
         sig, conf, reasons_list = eng["signal"], eng["confidence"], eng["notes"]
 
     reasons_str = "\n".join(reasons_list[:5])

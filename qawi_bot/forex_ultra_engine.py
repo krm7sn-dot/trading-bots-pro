@@ -9,7 +9,7 @@ class GoldUltraEngine:
 
         try:
             self.ltf, self.has_real_vol = self._to_arrays(candles_ltf)
-            self.h4, _ = self._to_arrays(candles_h4 if candles_h4 else candles_ltf)
+            self.h4, _ = self._to_arrays(candles_h4)
         except (TypeError, ValueError, KeyError, OverflowError) as exc:
             self._data_error = str(exc)
             self.ltf = self._empty_arrays()

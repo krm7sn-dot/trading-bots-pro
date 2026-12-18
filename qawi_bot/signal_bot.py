@@ -218,7 +218,7 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     else:
         candles_h4 = _fetch_h4_candles(pair, now)
         if not candles_h4:
-            candles_h4 = candles_ltf
+            return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
         if fn.is_pair_in_news_danger(pair, 20):
             return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
         ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_gold()
