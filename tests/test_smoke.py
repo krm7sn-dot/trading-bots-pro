@@ -24,7 +24,9 @@ def test_analyzer_modules_compile_and_construct():
 def test_trackers_use_distinct_default_databases():
     gold = load("gold_tracker_test", ROOT / "gold_bot" / "signal_tracker.py")
     qawi = load("qawi_tracker_test", ROOT / "qawi_bot" / "signal_tracker.py")
-    assert gold.DB_PATH != qawi.DB_PATH
+    assert gold._DEFAULT_DB == ROOT / "gold_bot" / "data" / "signals.sqlite3"
+    assert qawi._DEFAULT_DB == ROOT / "qawi_bot" / "data" / "signals.sqlite3"
+    assert gold._DEFAULT_DB != qawi._DEFAULT_DB
 
 def test_tracker_deduplicates_within_bot_only(tmp_path, monkeypatch):
     tracker = load("tracker_behavior_test", ROOT / "gold_bot" / "signal_tracker.py")
