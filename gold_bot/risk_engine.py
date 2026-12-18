@@ -207,10 +207,10 @@ def evaluate_daily_risk(
 
 
 def format_daily_risk_report(report: dict, bot_name: str) -> str:
-    if not report.get("costs_complete"):
-        cost_status = "غير مكتمل — يلزم ضبط RISK_COSTS_JSON لكل رمز"
+    if not report.get("costs_complete") or report.get("trades", 0) == 0:
+        cost_status = "غير مثبت — يلزم ضبط RISK_COSTS_JSON والتحقق من تكاليف الرموز"
     else:
-        cost_status = "مكتمل حسب إعدادات التكلفة المدخلة"
+        cost_status = "مكتمل حسابياً وفق إعدادات التكلفة المدخلة"
     return (
         f"\n\n📉 {bot_name} — ملخص المخاطر اليومي (UTC)\n"
         f"الصفقات المقيمة: {report.get('trades', 0)}\n"
