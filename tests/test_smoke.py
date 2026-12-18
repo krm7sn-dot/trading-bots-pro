@@ -982,3 +982,81 @@ def test_bot_network_failures_do_not_echo_exception_details():
     assert "logging.error(f'Radar loop error: {e}')" not in gold
     assert 'text=f"⚠️ {e}"' not in gold
     assert 'تعذر جلب الأخبار حالياً. حاول بعد قليل.' in gold
+
+
+def test_signal_event_ledger_is_append_only_and_captures_lifecycle(tmp_path, monkeypatch):
+    import sqlite3
+    import pytest
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_append_only_ledger_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        db_path = tmp_path / f"{bot}-events.sqlite3"
+        monkeypatch.setattr(tracker, "DB_PATH", db_path)
+        monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 2300.0)
+        monkeypatch.setattr(tracker, "_schedule_evaluation", lambda *args: True)
+
+        tracker.record_signal("TestBot", "XAU/USD", "5m", "CALL", "ledger test", 900)
+        with tracker._connect() as conn:
+            initial = conn.execute(
+                "SELECT event_type, signal_id, result, decision_ts "
+                "FROM signal_events ORDER BY event_id"
+            ).fetchall()
+            conn.execute(
+                "UPDATE signals SET exit_price=?, result=? WHERE id=?",
+                (2301.0, "WIN", initial[0][1]),
+            )
+            lifecycle = conn.execute(
+                "SELECT event_type, result FROM signal_events "
+                "WHERE signal_id=? ORDER BY event_id",
+                (initial[0][1],),
+            ).fetchall()
+            assert initial == [("SIGNAL_RECORDED", initial[0][1], "PENDING", 900)]
+            assert lifecycle == [
+                ("SIGNAL_RECORDED", "PENDING"),
+                ("SIGNAL_EVALUATED", "WIN"),
+            ]
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                conn.execute(
+                    "UPDATE signal_events SET result='LOSS' WHERE signal_id=?",
+                    (initial[0][1],),
+                )
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                conn.execute(
+                    "DELETE FROM signal_events WHERE signal_id=?",
+                    (initial[0][1],),
+                )
+
+
+def test_signal_event_ledger_backfills_legacy_rows_once(tmp_path, monkeypatch):
+    import sqlite3
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_legacy_ledger_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        db_path = tmp_path / f"{bot}-legacy-events.sqlite3"
+        monkeypatch.setattr(tracker, "DB_PATH", db_path)
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "CREATE TABLE signals (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, "
+                "entry_price REAL, exit_price REAL, result TEXT, reason TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (1000, "LegacyBot", "EUR/USD", "5m", "PUT", 1.1, "PENDING"),
+            )
+        tracker.init_db()
+        tracker.init_db()
+        with tracker._connect() as conn:
+            rows = conn.execute(
+                "SELECT event_type, quote_ts, result FROM signal_events"
+            ).fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == "LEGACY_SNAPSHOT"
+        assert rows[0][1:] == (1000, "PENDING")
