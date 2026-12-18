@@ -37,11 +37,23 @@ def test_trackers_use_distinct_default_databases():
     assert qawi._DEFAULT_DB == ROOT / "qawi_bot" / "data" / "signals.sqlite3"
     assert gold._DEFAULT_DB != qawi._DEFAULT_DB
 
+def test_trackers_use_bounded_due_time_scheduler():
+    for bot in ("gold_bot", "qawi_bot"):
+        source = (ROOT / bot / "signal_tracker.py").read_text(encoding="utf-8")
+        assert "_MAX_EVALUATION_WORKERS = 4" in source
+        assert "ThreadPoolExecutor(" in source
+        assert "max_workers=_MAX_EVALUATION_WORKERS" in source
+        assert "heapq.heappush(" in source
+        assert "_schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)" in source
+        assert "threading.Thread(\n            target=_evaluate_after_expiry" not in source
+        assert "threading.Thread(\n        target=_evaluate_after_expiry" not in source
+
+
 def test_tracker_deduplicates_within_bot_only(tmp_path, monkeypatch):
     tracker = load("tracker_behavior_test", ROOT / "gold_bot" / "signal_tracker.py")
     monkeypatch.setattr(tracker, "DB_PATH", tmp_path / "signals.sqlite3")
     monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 2300.0)
-    monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+    monkeypatch.setattr(tracker, "_schedule_evaluation", lambda *args: True)
     tracker.record_signal("Gold", "XAU/USD", "5m", "CALL", "test")
     tracker.record_signal("Gold", "XAU/USD", "5m", "CALL", "duplicate")
     tracker.record_signal("Qawi", "XAU/USD", "5m", "CALL", "other bot")
@@ -70,7 +82,7 @@ def test_tracker_deduplicates_concurrent_requests_atomically(tmp_path, monkeypat
             return 2300.0
 
         monkeypatch.setattr(tracker, "_fetch_td_live_price", fetch_price)
-        monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+        monkeypatch.setattr(tracker, "_schedule_evaluation", lambda *args: True)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
@@ -422,7 +434,7 @@ def test_entry_timestamp_tracks_quote_receipt_and_signal_decision_for_both_bots(
             return 2300.25
 
         monkeypatch.setattr(tracker, "_fetch_td_live_price", delayed_quote)
-        monkeypatch.setattr(tracker, "_evaluate_after_expiry", lambda *args: None)
+        monkeypatch.setattr(tracker, "_schedule_evaluation", lambda *args: True)
         tracker.record_signal("TestBot", "TEST/USD", "5m", "CALL", "test", 990)
 
         with tracker._connect() as conn:
