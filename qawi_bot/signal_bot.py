@@ -44,7 +44,7 @@ TD_KEY = os.environ.get("TD_API_KEY", "")
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
 
 PAIRS = [
-    "USD/JPY", "EUR/JPY",
+    "USD/JPY", "EUR/USD",
     "CAD/JPY", "AUD/JPY",
     "AUD/USD", "AUD/CAD",
     "GBP/USD", "GBP/AUD",
@@ -55,7 +55,7 @@ PAIRS = [
     "EUR/CAD", "EUR/CHF",
 ]
 DEFAULT_PAIR = "EUR/USD"
-SUPPORTED_PAIRS = [DEFAULT_PAIR, *PAIRS]
+SUPPORTED_PAIRS = PAIRS
 TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
 ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
 
