@@ -78,7 +78,7 @@ def calculate_daily_risk(
         try:
             entry = float(entry)
             exit_price = float(exit_price)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if not math.isfinite(entry) or not math.isfinite(exit_price) or entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
             continue
@@ -142,13 +142,14 @@ def evaluate_daily_risk(
     required_symbols: tuple[str, ...] = (),
 ) -> dict:
     """Read today's evaluated events and fail closed if the ledger is unavailable."""
-    limit = float(
-        max_drawdown_pct
-        if max_drawdown_pct is not None
-        else (os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT") or "2.0")
-    )
+    limit = 2.0
     raw_costs = costs_json if costs_json is not None else (os.environ.get("RISK_COSTS_JSON") or "{}")
     try:
+        limit = float(
+            max_drawdown_pct
+            if max_drawdown_pct is not None
+            else (os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT") or "2.0")
+        )
         costs = json.loads(raw_costs)
         if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
             raise ValueError("invalid risk configuration")
@@ -191,7 +192,7 @@ def evaluate_daily_risk(
             report["unpriced_symbols"] = sorted(set(report["unpriced_symbols"]) | set(missing_required))
             report["reason"] = "Missing/invalid cost configuration for: " + ", ".join(sorted(missing_required))
         return report
-    except (OSError, sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, json.JSONDecodeError) as exc:
         return {
             "allowed": False,
             "reason": f"Risk data/configuration unavailable ({type(exc).__name__}); signal blocked.",
