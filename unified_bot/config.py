@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from collections.abc import Mapping
+from collections import ChainMap
+from functools import lru_cache
 import os
 
 
@@ -61,10 +63,27 @@ def load_engine_config(name: str, base: Mapping[str, str]) -> EngineConfig:
     return EngineConfig(name=name, values=MappingProxyType(values))
 
 
-def current_engine_environment() -> Mapping[str, str]:
-    """Capture the scoped engine snapshot, or a standalone process snapshot."""
+@lru_cache(maxsize=2)
+def _standalone_engine_defaults(name: str) -> dict[str, str]:
+    if name not in {"gold", "forex"}:
+        raise ValueError("Unsupported engine configuration.")
+    defaults: dict[str, str] = {}
+    _read_env_file(ROOT / ".env", defaults)
+    project = ROOT / ("gold_bot" if name == "gold" else "qawi_bot")
+    _read_env_file(project / ".env", defaults)
+    if name == "gold":
+        _read_env_file(Path.home() / "gold_bot" / ".gold_env", defaults)
+    return defaults
+
+
+def current_engine_environment(name: str | None = None) -> Mapping[str, str]:
+    """Return the scoped snapshot, or a non-mutating standalone env + dotenv view."""
     active = _ACTIVE_ENGINE_ENV.get()
-    return active if active is not None else os.environ
+    if active is not None:
+        return active
+    if name is None:
+        return os.environ
+    return ChainMap(os.environ, _standalone_engine_defaults(name))
 
 
 @contextmanager
