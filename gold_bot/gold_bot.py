@@ -3,7 +3,7 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
-from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
+from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
 from gold_bot import news_filter as gold_news_filter
@@ -551,6 +551,9 @@ async def post_init(app):
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Gold tracker and scanner remain stopped.")
         return
+    risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
+    if not risk_valid:
+        logging.error("RISK_CONFIG_INVALID: %s; directional Gold signals will be blocked.", risk_reason)
     start_tracker()
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
