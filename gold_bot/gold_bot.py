@@ -529,7 +529,13 @@ async def auto_scanner_loop(app):
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
-                bg(record_signal, "Zaqora Gold", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
+                saved = await asyncio.to_thread(
+                    record_signal, "Zaqora Gold", "XAU/USD", "5m",
+                    sig_5m, rep_5m, int(time.time()),
+                )
+                if not saved:
+                    logging.error("Gold radar signal persistence failed; broadcast suppressed.")
+                    continue
                 if not BROADCAST_ENABLED:
                     logging.info("Gold signal detected; broadcast is disabled by configuration.")
                     continue
