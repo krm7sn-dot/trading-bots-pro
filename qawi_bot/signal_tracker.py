@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+from contextlib import contextmanager
 import threading
 import uuid
 import time
@@ -71,6 +72,17 @@ def _connect():
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.execute("PRAGMA busy_timeout=30000")
     return conn
+
+
+@contextmanager
+def _connection():
+    """Commit or roll back each unit of work, then always close SQLite."""
+    conn = _connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _td_key() -> str:
@@ -190,7 +202,7 @@ def _claim_evaluation(row_id: int):
     """Atomically claim one pending evaluation."""
     now = int(time.time())
     token = f"{os.getpid()}:{threading.get_ident()}:{uuid.uuid4().hex}"
-    with _connect() as conn:
+    with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT result FROM signals WHERE id=?", (row_id,)).fetchone()
         if not row or row[0] != "PENDING":
@@ -205,7 +217,7 @@ def _claim_evaluation(row_id: int):
 
 def _complete_evaluation(row_id: int, token: str, exit_price: float, result: str) -> bool:
     """Commit only when this worker still owns the evaluation lease."""
-    with _connect() as conn:
+    with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         claim = conn.execute("SELECT owner FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
         if not claim or claim[0] != token:
@@ -218,7 +230,7 @@ def _complete_evaluation(row_id: int, token: str, exit_price: float, result: str
 
 def _release_evaluation(row_id: int, token: str) -> bool:
     """Release a failed worker's lease without touching a newer owner's claim."""
-    with _connect() as conn:
+    with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             "DELETE FROM signal_evaluation_claims WHERE signal_id=? AND owner=?",
@@ -393,7 +405,7 @@ def _schedule_evaluation(
     return True
 
 def init_db():
-    with _connect() as conn:
+    with _connection() as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot TEXT, symbol TEXT, tf TEXT, direction TEXT, entry_price REAL, exit_price REAL, result TEXT, reason TEXT, decision_ts INTEGER)"
         )
@@ -494,7 +506,7 @@ def init_db():
 def resume_pending_signals():
     """Queue persisted pending signals; call only during explicit startup."""
     init_db()
-    with _connect() as conn:
+    with _connection() as conn:
         rows = conn.execute(
             "SELECT id,ts,symbol,tf,direction,entry_price FROM signals WHERE result='PENDING'"
         ).fetchall()
@@ -566,7 +578,7 @@ def record_signal(
         return
     # Serialize duplicate detection and insertion atomically.
     expiry = _expiry_timestamp(entry_ts, tf)
-    with _connect() as conn:
+    with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         duplicate = conn.execute(
             "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
