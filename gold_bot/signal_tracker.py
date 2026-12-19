@@ -37,7 +37,13 @@ def _load_local_env():
 
 _load_local_env()
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
-DB_PATH = Path(os.environ.get("SIGNAL_DB_PATH") or str(_DEFAULT_DB)).expanduser()
+_DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
+_DB_ENV = "GOLD_SIGNAL_DB_PATH"
+if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
+    _configured_db = os.environ.get(_DB_ENV)
+else:
+    _configured_db = os.environ.get(_DB_ENV) or os.environ.get("SIGNAL_DB_PATH")
+DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser()
 
 # Keep these aliases compatible with the timeframe names used by both bots.
 TF_INTERVALS = {

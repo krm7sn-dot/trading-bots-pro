@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from unified_bot.application import (
+    _start_engines,
+    _stop_engines,
+    build_application,
+    route_callback,
+    route_message,
+    unified_start,
+)
+from unified_bot.config import load_config
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_unified_config_requires_one_token_admin_and_market_data_key():
+    config = load_config({
+        "ZAQORA_BOT_TOKEN": "test-token",
+        "ADMIN_ID": "77",
+        "TD_API_KEY": "test-market-key",
+    })
+    assert config.token == "test-token"
+    assert config.admin_id == 77
+    assert config.td_api_key == "test-market-key"
+
+    with pytest.raises(ValueError, match="ZAQORA_BOT_TOKEN"):
+        load_config({"ADMIN_ID": "77", "TD_API_KEY": "key"})
+    with pytest.raises(ValueError, match="ADMIN_ID"):
+        load_config({
+            "ZAQORA_BOT_TOKEN": "test-token",
+            "ADMIN_ID": "0",
+            "TD_API_KEY": "key",
+        })
+    with pytest.raises(ValueError, match="TD_API_KEY"):
+        load_config({"ZAQORA_BOT_TOKEN": "test-token", "ADMIN_ID": "77"})
+
+
+class FakeMessage:
+    def __init__(self, *, text=None, sticker=None, photo=None):
+        self.text = text
+        self.sticker = sticker
+        self.photo = photo
+        self.replies = []
+
+    async def reply_text(self, text, **kwargs):
+        self.replies.append((text, kwargs))
+
+
+class FakeQuery:
+    def __init__(self, data):
+        self.data = data
+        self.message = FakeMessage()
+        self.answers = []
+
+    async def answer(self, text=None):
+        self.answers.append(text)
+
+
+class FakeContext:
+    def __init__(self):
+        self.user_data = {}
+
+
+class FakeEngine:
+    DEFAULT_PAIR = "EUR/USD"
+
+    def __init__(self):
+        self.calls = []
+        self.lifecycle = []
+
+    def gold_reply_keyboard(self):
+        return "gold-keyboard"
+
+    def forex_keyboard(self, pair):
+        return f"forex-keyboard:{pair}"
+
+    def timeframes_reply_keyboard(self, pair):
+        return f"forex-timeframes:{pair}"
+
+    async def start(self, update, context):
+        self.calls.append(("start", update, context))
+
+    async def on_button(self, update, context):
+        self.calls.append(("button", update.callback_query.data))
+
+    async def save_custom_media(self, update, context):
+        self.calls.append(("gold-message", update.message.text, bool(update.message.photo), bool(update.message.sticker)))
+
+    async def save_sticker(self, update, context):
+        self.calls.append(("forex-sticker", update.message.sticker))
+
+    async def scan_pairs_photo(self, update, context):
+        self.calls.append(("forex-photo", update.message.photo))
+
+    async def receive_otc_closes(self, update, context):
+        self.calls.append(("forex-text", update.message.text))
+
+    async def stats_cmd(self, update, context):
+        self.calls.append(("stats", "engine"))
+
+    async def post_init(self, app):
+        self.lifecycle.append("start")
+
+    async def post_shutdown(self, app):
+        self.lifecycle.append("stop")
+
+
+def _engines():
+    return SimpleNamespace(gold=FakeEngine(), forex=FakeEngine())
+
+
+def _update(user_id=77, *, message=None, callback=None):
+    return SimpleNamespace(
+        effective_user=SimpleNamespace(id=user_id),
+        message=message,
+        callback_query=callback,
+    )
+
+
+def test_callback_router_keeps_gold_and_forex_actions_separate():
+    engines = _engines()
+    context = FakeContext()
+
+    gold_update = _update(callback=FakeQuery("gold_5m"))
+    asyncio.run(route_callback(gold_update, context, engines, 77))
+    assert context.user_data["active_engine"] == "gold"
+    assert engines.gold.calls == [("button", "gold_5m")]
+    assert engines.forex.calls == []
+
+    forex_update = _update(callback=FakeQuery("pair:EUR/USD"))
+    asyncio.run(route_callback(forex_update, context, engines, 77))
+    assert context.user_data["active_engine"] == "forex"
+    assert engines.forex.calls == [("button", "pair:EUR/USD")]
+    assert engines.gold.calls == [("button", "gold_5m")]
+
+
+def test_engine_selection_callbacks_choose_one_module_keyboard():
+    engines = _engines()
+    context = FakeContext()
+
+    gold_query = FakeQuery("engine:gold")
+    asyncio.run(route_callback(_update(callback=gold_query), context, engines, 77))
+    assert context.user_data["active_engine"] == "gold"
+    assert gold_query.answers == [None]
+    assert engines.gold.calls == []
+    assert engines.gold is not engines.forex
+
+    forex_query = FakeQuery("engine:forex")
+    asyncio.run(route_callback(_update(callback=forex_query), context, engines, 77))
+    assert context.user_data["active_engine"] == "forex"
+    assert forex_query.answers == [None]
+    assert forex_query.message.replies[0][1]["reply_markup"] == "forex-timeframes:EUR/USD"
+
+
+def test_message_router_dispatches_by_active_engine_and_message_type():
+    engines = _engines()
+    context = FakeContext()
+
+    context.user_data["active_engine"] = "gold"
+    gold_message = FakeMessage(text="5m", photo=["gold-photo"])
+    asyncio.run(route_message(_update(message=gold_message), context, engines, 77))
+    assert engines.gold.calls == [("gold-message", "5m", True, False)]
+    assert engines.forex.calls == []
+
+    context.user_data["active_engine"] = "forex"
+    sticker = object()
+    photo = object()
+    asyncio.run(route_message(_update(message=FakeMessage(sticker=sticker)), context, engines, 77))
+    asyncio.run(route_message(_update(message=FakeMessage(photo=photo)), context, engines, 77))
+    asyncio.run(route_message(_update(message=FakeMessage(text="100.2")), context, engines, 77))
+    assert engines.forex.calls == [
+        ("forex-sticker", sticker),
+        ("forex-photo", photo),
+        ("forex-text", "100.2"),
+    ]
+
+
+def test_router_denies_non_admin_and_requires_engine_selection():
+    engines = _engines()
+    context = FakeContext()
+    denied_query = FakeQuery("gold_5m")
+    asyncio.run(route_callback(_update(user_id=88, callback=denied_query), context, engines, 77))
+    assert denied_query.answers == ["غير مصرح."]
+    assert engines.gold.calls == [] and engines.forex.calls == []
+
+    message = FakeMessage(text="5m")
+    asyncio.run(route_message(_update(message=message), context, engines, 77))
+    assert len(message.replies) == 1
+    assert "اختر Gold أو Forex" in message.replies[0][0]
+    assert engines.gold.calls == [] and engines.forex.calls == []
+
+
+def test_unified_start_clears_engine_selection_and_shows_home_menu():
+    context = FakeContext()
+    context.user_data["active_engine"] = "forex"
+    message = FakeMessage()
+    asyncio.run(unified_start(_update(message=message), context, 77))
+    assert "active_engine" not in context.user_data
+    assert "Zaqora Trading" in message.replies[0][0]
+    keyboard = message.replies[0][1]["reply_markup"]
+    callbacks = [button.callback_data for row in keyboard.inline_keyboard for button in row]
+    assert callbacks == ["engine:gold", "engine:forex"]
+
+
+def test_lifecycle_starts_and_stops_both_engines_without_polling():
+    engines = _engines()
+    app = object()
+    asyncio.run(_start_engines(app, engines))
+    assert engines.gold.lifecycle == ["start"]
+    assert engines.forex.lifecycle == ["start"]
+
+    asyncio.run(_stop_engines(app, engines))
+    assert engines.gold.lifecycle == ["start", "stop"]
+    assert engines.forex.lifecycle == ["start", "stop"]
+
+
+def test_application_registers_one_router_and_engine_commands(monkeypatch):
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    engines = _engines()
+    app = build_application(
+        token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        admin_id=77,
+        engines=engines,
+    )
+    handlers = app.handlers[0]
+    command_names = {
+        name
+        for handler in handlers
+        if hasattr(handler, "commands")
+        for name in handler.commands
+    }
+    assert {"start", "gold", "forex", "stats", "goldstats", "forexstats"} <= command_names
+    assert sum(type(handler).__name__ == "CallbackQueryHandler" for handler in handlers) == 1
+    assert sum(type(handler).__name__ == "MessageHandler" for handler in handlers) == 1
+    assert app.running is False
+
+
+def test_unified_mode_uses_independent_database_paths_even_with_legacy_override():
+    script = """
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+os.environ["ZAQORA_UNIFIED_MODE"] = "1"
+os.environ["SIGNAL_DB_PATH"] = str(root / "legacy-shared.sqlite3")
+os.environ["GOLD_SIGNAL_DB_PATH"] = str(root / "gold-custom.sqlite3")
+os.environ["QAWI_SIGNAL_DB_PATH"] = str(root / "forex-custom.sqlite3")
+from gold_bot.signal_tracker import DB_PATH as gold_db
+from qawi_bot.signal_tracker import DB_PATH as forex_db
+assert gold_db == root / "gold-custom.sqlite3"
+assert forex_db == root / "forex-custom.sqlite3"
+assert gold_db != forex_db
+print("engine_databases_are_separate=True")
+"""
+    env = os.environ.copy()
+    env.pop("GOLD_SIGNAL_DB_PATH", None)
+    env.pop("QAWI_SIGNAL_DB_PATH", None)
+    env.pop("ZAQORA_UNIFIED_MODE", None)
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(ROOT)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert "engine_databases_are_separate=True" in result.stdout
+
+
+def test_risk_and_ai_settings_are_namespaced_in_unified_mode(monkeypatch):
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
+    monkeypatch.setenv("RISK_COSTS_JSON", '{"legacy": true}')
+    monkeypatch.setenv("GOLD_RISK_COSTS_JSON", '{"XAU/USD": {"spread_price": 0.5}}')
+    monkeypatch.setenv("QAWI_RISK_COSTS_JSON", '{"EUR/USD": {"spread_price": 0.0001}}')
+    monkeypatch.setenv("GOLD_AI_SHADOW_ENABLED", "1")
+    monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "0")
+    monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+
+    from gold_bot.risk_engine import _engine_setting as gold_risk_setting
+    from qawi_bot.risk_engine import _engine_setting as forex_risk_setting
+    from gold_bot.ai_validator import _engine_setting as gold_ai_setting
+    from qawi_bot.ai_validator import _engine_setting as forex_ai_setting
+
+    assert gold_risk_setting("RISK_COSTS_JSON") != forex_risk_setting("RISK_COSTS_JSON")
+    assert gold_risk_setting("RISK_COSTS_JSON").startswith('{"XAU/USD"')
+    assert forex_risk_setting("RISK_COSTS_JSON").startswith('{"EUR/USD"')
+    assert gold_ai_setting("AI_SHADOW_ENABLED", "0") == "1"
+    assert forex_ai_setting("AI_SHADOW_ENABLED", "0") == "0"
+
+
+def test_real_engine_modules_build_one_application_without_starting_services():
+    script = """
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+from unified_bot.application import build_application
+app = build_application(
+    token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+    admin_id=77,
+)
+from gold_bot.signal_tracker import DB_PATH as gold_db
+from qawi_bot.signal_tracker import DB_PATH as forex_db
+assert gold_db != forex_db
+assert app.running is False
+assert "gold_bot.gold_bot" in sys.modules
+assert "qawi_bot.signal_bot" in sys.modules
+assert sum(type(handler).__name__ == "CallbackQueryHandler"
+           for handler in app.handlers[0]) == 1
+print("single_application_built_without_polling=True")
+"""
+    env = os.environ.copy()
+    for key in (
+        "ZAQORA_BOT_TOKEN", "ADMIN_ID", "TD_API_KEY",
+        "SIGNAL_DB_PATH", "GOLD_SIGNAL_DB_PATH", "QAWI_SIGNAL_DB_PATH",
+        "ZAQORA_UNIFIED_MODE",
+    ):
+        env.pop(key, None)
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(ROOT)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    assert "single_application_built_without_polling=True" in result.stdout

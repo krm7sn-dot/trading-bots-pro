@@ -1,13 +1,13 @@
 from qawi_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
-from otc_storage import load_otc_data, save_otc_data
+from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from qawi_bot.ai_validator import analyze_market_with_gemini
 from qawi_bot.market_intelligence import build_market_snapshot
 from qawi_bot import news_radar as forex_news_radar
 import asyncio
 import sys, os, logging
-from forex_ultra_engine import ForexUltraEngine
-import forex_news as fn
+from qawi_bot.forex_ultra_engine import ForexUltraEngine
+from qawi_bot import forex_news as fn
 import json
 import os
 import urllib.parse

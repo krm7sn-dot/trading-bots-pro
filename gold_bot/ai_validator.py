@@ -11,6 +11,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_ENGINE_PREFIX = "GOLD"
+
+
+def _engine_setting(name: str, default: str = "") -> str:
+    """Keep AI shadow controls independent when both engines share a process."""
+    key = f"{_ENGINE_PREFIX}_{name}"
+    if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
+        return os.environ.get(key, default)
+    return os.environ.get(key) or os.environ.get(name, default)
+
+
 VALID_SIGNALS = {"CALL", "PUT", "WAIT"}
 VALID_VERDICTS = {"supports", "contradicts", "uncertain"}
 
@@ -24,7 +35,7 @@ _AUDIT_LOCK = threading.Lock()
 
 def _audit(record: dict) -> None:
     try:
-        path = Path(os.environ.get(
+        path = Path(_engine_setting(
             "AI_SHADOW_AUDIT_PATH",
             str(Path(__file__).resolve().parent / "logs" / "ai_shadow.log"),
         )).expanduser()
@@ -102,7 +113,7 @@ def analyze_market_with_gemini(
         return None
     if not str(symbol or "").strip() or not str(tf or "").strip():
         return None
-    if os.environ.get("AI_SHADOW_ENABLED", "0").strip() != "1":
+    if _engine_setting("AI_SHADOW_ENABLED", "0").strip() != "1":
         return None
     if not isinstance(snapshot, dict):
         return None
@@ -222,9 +233,7 @@ def verify_signal_with_gemini(
         return "WAIT"
     if not str(symbol or "").strip() or not str(tf or "").strip():
         return "WAIT"
-    if direction == "WAIT" or os.environ.get(
-        "AI_SHADOW_ENABLED", "0"
-    ).strip() != "1":
+    if direction == "WAIT" or _engine_setting("AI_SHADOW_ENABLED", "0").strip() != "1":
         return direction
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()

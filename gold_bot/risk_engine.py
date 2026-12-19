@@ -11,6 +11,17 @@ import json
 import math
 import os
 import sqlite3
+
+_ENGINE_PREFIX = "GOLD"
+
+
+def _engine_setting(name: str, default: str = "") -> str:
+    """Prefer per-engine settings; legacy shared settings apply only standalone."""
+    key = f"{_ENGINE_PREFIX}_{name}"
+    if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
+        return os.environ.get(key, default)
+    return os.environ.get(key) or os.environ.get(name, default)
+
 from pathlib import Path
 
 BAGHDAD = dt.timezone(dt.timedelta(hours=3))
@@ -143,12 +154,12 @@ def evaluate_daily_risk(
 ) -> dict:
     """Read today's evaluated events and fail closed if the ledger is unavailable."""
     limit = 2.0
-    raw_costs = costs_json if costs_json is not None else (os.environ.get("RISK_COSTS_JSON") or "{}")
+    raw_costs = costs_json if costs_json is not None else (_engine_setting("RISK_COSTS_JSON", "{}") or "{}")
     try:
         limit = float(
             max_drawdown_pct
             if max_drawdown_pct is not None
-            else (os.environ.get("RISK_MAX_DAILY_DRAWDOWN_PCT") or "2.0")
+            else (_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
         )
         costs = json.loads(raw_costs)
         if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
