@@ -125,7 +125,9 @@ def claim_pending(
     """Atomically lease due work; expired leases are recoverable after restart."""
     if limit < 1 or lease_seconds < 1 or max_attempts < 1:
         raise ValueError("limit, lease_seconds, and max_attempts must be positive")
-    timestamp = int(time.time()) if now is None else int(now)
+    # Keep lease deadlines sub-second precise; integer truncation can make a
+    # short lease expire before its heartbeat has a chance to renew it.
+    timestamp = float(time.time()) if now is None else float(now)
     owner = uuid.uuid4().hex
     init_outbox(db_path)
     claimed: list[dict[str, Any]] = []
@@ -182,7 +184,7 @@ def renew_leases(
         raise ValueError("lease_seconds must be positive")
     if not item_ids:
         return 0
-    timestamp = int(time.time()) if now is None else int(now)
+    timestamp = float(time.time()) if now is None else float(now)
     renewed = 0
     with _managed_connection(db_path) as conn:
         for item_id in item_ids:
