@@ -78,3 +78,17 @@ def test_risk_config_validation_requires_costs_for_requested_symbols(module_name
     )
     valid, reason = risk.validate_risk_config(("EUR/USD",))
     assert valid is True
+
+
+def test_gold_direction_is_blocked_when_risk_config_is_invalid(monkeypatch):
+    from gold_bot import gold_bot as gold
+
+    monkeypatch.setattr(gold, "validate_risk_config", lambda symbols: (False, "missing XAU/USD costs"))
+    monkeypatch.setattr(
+        gold,
+        "evaluate_daily_risk",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("risk evaluation must not run")),
+    )
+    direction, report = gold._apply_gold_risk("CALL", "candidate signal")
+    assert direction == "WAIT"
+    assert "RISK_CONFIG_INVALID" in report
