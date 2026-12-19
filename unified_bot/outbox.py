@@ -1,0 +1,229 @@
+"""SQLite-backed, explicitly-driven at-least-once delivery outbox.
+
+No worker, thread, network client, or database is started at import time.
+Call dispatch_pending() from an application lifecycle that the operator has
+explicitly enabled. Payloads must be JSON-serializable and contain only the
+minimum data needed by the delivery adapter.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+
+class OutboxError(RuntimeError):
+    """Safe outbox error without database or provider details."""
+
+
+def _connect(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def init_outbox(db_path: str | Path) -> None:
+    """Create the outbox schema. Safe to call repeatedly."""
+    with _connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS delivery_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_json TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(state IN ('pending', 'inflight', 'delivered', 'dead')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                available_at INTEGER NOT NULL,
+                lease_owner TEXT,
+                lease_until INTEGER,
+                created_at INTEGER NOT NULL,
+                delivered_at INTEGER,
+                last_error TEXT
+            )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_delivery_outbox_due "
+            "ON delivery_outbox(state, available_at, lease_until, id)"
+        )
+
+
+def enqueue(
+    db_path: str | Path,
+    idempotency_key: str,
+    payload: dict[str, Any],
+    *,
+    now: int | None = None,
+) -> int:
+    """Persist one delivery intent; repeated keys return the original row."""
+    if not idempotency_key or not idempotency_key.strip():
+        raise ValueError("idempotency_key must not be empty")
+    if not isinstance(payload, dict):
+        raise TypeError("payload must be a dictionary")
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    timestamp = int(time.time()) if now is None else int(now)
+    init_outbox(db_path)
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """INSERT OR IGNORE INTO delivery_outbox
+               (idempotency_key, payload_json, available_at, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (idempotency_key, encoded, timestamp, timestamp),
+        )
+        row = conn.execute(
+            "SELECT id, payload_json FROM delivery_outbox WHERE idempotency_key=?",
+            (idempotency_key,),
+        ).fetchone()
+        if row is None or row["payload_json"] != encoded:
+            raise OutboxError("Idempotency key was reused with a different payload")
+        return int(row["id"])
+
+
+def claim_pending(
+    db_path: str | Path,
+    *,
+    limit: int = 20,
+    lease_seconds: int = 60,
+    max_attempts: int = 8,
+    now: int | None = None,
+) -> list[dict[str, Any]]:
+    """Atomically lease due work; expired leases are recoverable after restart."""
+    if limit < 1 or lease_seconds < 1 or max_attempts < 1:
+        raise ValueError("limit, lease_seconds, and max_attempts must be positive")
+    timestamp = int(time.time()) if now is None else int(now)
+    owner = uuid.uuid4().hex
+    init_outbox(db_path)
+    claimed: list[dict[str, Any]] = []
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """UPDATE delivery_outbox
+               SET state='dead', lease_owner=NULL, lease_until=NULL,
+                   last_error=COALESCE(last_error, 'retry limit reached')
+               WHERE attempts >= ? AND (
+                   (state='pending' AND available_at <= ?)
+                   OR (state='inflight' AND lease_until <= ?)
+               )""",
+            (max_attempts, timestamp, timestamp),
+        )
+        rows = conn.execute(
+            """SELECT id, payload_json, attempts
+               FROM delivery_outbox
+               WHERE attempts < ? AND (
+                   (state='pending' AND available_at <= ?)
+                   OR (state='inflight' AND lease_until <= ?)
+               )
+               ORDER BY id LIMIT ?""",
+            (max_attempts, timestamp, timestamp, limit),
+        ).fetchall()
+        for row in rows:
+            cursor = conn.execute(
+                """UPDATE delivery_outbox
+                   SET state='inflight', attempts=attempts+1,
+                       lease_owner=?, lease_until=?
+                   WHERE id=? AND attempts=?""",
+                (owner, timestamp + lease_seconds, row["id"], row["attempts"]),
+            )
+            if cursor.rowcount == 1:
+                claimed.append({
+                    "id": int(row["id"]),
+                    "payload": json.loads(row["payload_json"]),
+                    "attempt": int(row["attempts"]) + 1,
+                    "lease_owner": owner,
+                })
+    return claimed
+
+
+def mark_delivered(
+    db_path: str | Path, item_id: int, lease_owner: str, *, now: int | None = None
+) -> bool:
+    timestamp = int(time.time()) if now is None else int(now)
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            """UPDATE delivery_outbox
+               SET state='delivered', delivered_at=?, lease_owner=NULL,
+                   lease_until=NULL, last_error=NULL
+               WHERE id=? AND state='inflight' AND lease_owner=?""",
+            (timestamp, item_id, lease_owner),
+        )
+        return cursor.rowcount == 1
+
+
+def release_for_retry(
+    db_path: str | Path,
+    item_id: int,
+    lease_owner: str,
+    *,
+    error_type: str,
+    retry_delay: int,
+    max_attempts: int = 8,
+) -> bool:
+    """Release only the current lease; store an exception type, never its text."""
+    if retry_delay < 0 or max_attempts < 1:
+        raise ValueError("retry_delay must be nonnegative and max_attempts positive")
+    timestamp = int(time.time())
+    safe_error = "".join(ch for ch in str(error_type) if ch.isalnum() or ch in "._-")[:80]
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT attempts FROM delivery_outbox WHERE id=? AND state='inflight' AND lease_owner=?",
+            (item_id, lease_owner),
+        ).fetchone()
+        if row is None:
+            return False
+        dead = int(row["attempts"]) >= max_attempts
+        cursor = conn.execute(
+            """UPDATE delivery_outbox
+               SET state=?, available_at=?, lease_owner=NULL, lease_until=NULL,
+                   last_error=?
+               WHERE id=? AND state='inflight' AND lease_owner=?""",
+            ("dead" if dead else "pending", timestamp + retry_delay, safe_error,
+             item_id, lease_owner),
+        )
+        return cursor.rowcount == 1
+
+
+async def dispatch_pending(
+    db_path: str | Path,
+    sender: Callable[[dict[str, Any]], Awaitable[None]],
+    *,
+    limit: int = 20,
+    lease_seconds: int = 60,
+    max_attempts: int = 8,
+) -> dict[str, int]:
+    """Attempt a bounded batch. Delivery is at-least-once, not exactly-once.
+
+    A process can crash after the remote service accepts a message but before
+    the local delivered marker commits; that message may be retried. The sender
+    should use a provider idempotency feature when available.
+    """
+    items = await asyncio.to_thread(
+        claim_pending, db_path, limit=limit, lease_seconds=lease_seconds,
+        max_attempts=max_attempts,
+    )
+    delivered = retried = 0
+    for item in items:
+        try:
+            await sender(item["payload"])
+        except Exception as exc:
+            delay = min(3600, 2 ** min(item["attempt"], 10))
+            await asyncio.to_thread(
+                release_for_retry, db_path, item["id"], item["lease_owner"],
+                error_type=type(exc).__name__, retry_delay=delay,
+                max_attempts=max_attempts,
+            )
+            retried += 1
+            continue
+        marked = await asyncio.to_thread(
+            mark_delivered, db_path, item["id"], item["lease_owner"]
+        )
+        if not marked:
+            raise OutboxError("Delivery completed but its lease was no longer owned")
+        delivered += 1
+    return {"claimed": len(items), "delivered": delivered, "retried": retried}
