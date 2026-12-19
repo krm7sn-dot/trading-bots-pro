@@ -50,8 +50,8 @@ def test_provider_coordinator_rate_limits_calls(monkeypatch):
     coordinator = ProviderCoordinator(
         min_interval=2, dedupe_ttl=0, clock=lambda: now[0], sleeper=sleep,
     )
-    coordinator.request_json("twelve_data", _request("/one"), timeout=1)
-    coordinator.request_json("twelve_data", _request("/two"), timeout=1)
+    coordinator.request_json("twelve_data", _request("https://provider.invalid/one"), timeout=1)
+    coordinator.request_json("twelve_data", _request("https://provider.invalid/two"), timeout=1)
     assert sleeps == [2]
 
 
@@ -69,16 +69,16 @@ def test_provider_coordinator_opens_and_recovers_circuit(monkeypatch):
         clock=lambda: now[0], sleeper=lambda delay: None,
     )
     with pytest.raises(OSError):
-        coordinator.request_json("gemini", _request("/a"), timeout=1)
+        coordinator.request_json("gemini", _request("https://provider.invalid/a"), timeout=1)
     with pytest.raises(OSError):
-        coordinator.request_json("gemini", _request("/b"), timeout=1)
+        coordinator.request_json("gemini", _request("https://provider.invalid/b"), timeout=1)
     with pytest.raises(CircuitOpenError):
-        coordinator.request_json("gemini", _request("/c"), timeout=1)
+        coordinator.request_json("gemini", _request("https://provider.invalid/c"), timeout=1)
     assert len(calls) == 2
 
     now[0] += 11
     monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _Response({"recovered": True}))
-    assert coordinator.request_json("gemini", _request("/d"), timeout=1) == {"recovered": True}
+    assert coordinator.request_json("gemini", _request("https://provider.invalid/d"), timeout=1) == {"recovered": True}
 
 
 def test_provider_coordinator_does_not_share_dedupe_between_providers(monkeypatch):
