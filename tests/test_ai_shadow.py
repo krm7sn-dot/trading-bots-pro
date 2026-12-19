@@ -17,13 +17,10 @@ def load_validator(bot, name):
 
 def set_shadow_enabled(monkeypatch, enabled):
     """Set both legacy and engine-scoped switches for standalone tests."""
-    value = "1" if enabled else None
+    # Explicitly override dotenv-loaded values in both engine snapshots.
+    value = "1" if enabled else "0"
     for prefix in ("GOLD", "QAWI"):
-        key = f"{prefix}_AI_SHADOW_ENABLED"
-        if value is None:
-            monkeypatch.delenv(key, raising=False)
-        else:
-            monkeypatch.setenv(key, value)
+        monkeypatch.setenv(f"{prefix}_AI_SHADOW_ENABLED", value)
 
 
 def set_shadow_audit_path(monkeypatch, path):
@@ -264,11 +261,12 @@ def test_new_market_analyzer_invalid_response_and_network_failure(
             "content": {"parts": [{"text": json.dumps({"unexpected": "schema"})}]}
         }]
     }
-    monkeypatch.setattr(
-        module,
-        "request_json",
-        lambda provider, request, *, timeout: FakeResponse(invalid_response),
-    )
+    def fake_request_json(provider, request, *, timeout):
+        assert provider == "gemini"
+        assert timeout == 8
+        return invalid_response
+
+    monkeypatch.setattr(module, "request_json", fake_request_json)
     assert module.analyze_market_with_gemini(
         "XAU/USD", "5m", "CALL", {}
     ) is None
