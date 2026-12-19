@@ -353,6 +353,8 @@ def main_menu(chat_id: int = 0):
     radar_on = chat_id in SUBSCRIBERS
     if not AUTO_SCANNER_ENABLED:
         radar_label = "🔒 الرادار التلقائي: معطل من الإعدادات"
+    elif not BROADCAST_ENABLED:
+        radar_label = "🛡️ الرادار يعمل بصمت؛ البث معطل"
     else:
         radar_label = "🔔 الرادار التلقائي: شغّال ✅" if radar_on else "🔕 الرادار التلقائي: متوقف (اضغط للتفعيل)"
     return InlineKeyboardMarkup([
