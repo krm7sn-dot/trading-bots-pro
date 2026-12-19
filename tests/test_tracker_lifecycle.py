@@ -171,10 +171,20 @@ def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, mon
 
     database = tmp_path / tracker_path.parent.name / "stats.sqlite3"
     monkeypatch.setattr(module, "DB_PATH", database)
+    module.init_db()
+    opened = []
+
+    def tracked_connect():
+        connection = sqlite3.connect(str(database), timeout=30)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(module, "_connect", tracked_connect)
     grouped, last5 = module.fetch_stats_snapshot()
 
     assert grouped == []
     assert last5 == []
-    # On Windows, unlink fails if the helper left its SQLite handle open.
-    database.unlink()
-    assert not database.exists()
+    assert len(opened) == 2  # schema initialization and the stats read
+    for connection in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
