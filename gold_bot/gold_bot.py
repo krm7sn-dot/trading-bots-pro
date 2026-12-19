@@ -44,7 +44,7 @@ def bg(fn, *args):
             _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
-_ENGINE_ENV = current_engine_environment()
+_ENGINE_ENV = current_engine_environment("gold")
 BOT_TOKEN = engine_env_get("GOLD_BOT_TOKEN", "", _ENGINE_ENV).strip()
 ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
 
