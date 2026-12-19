@@ -175,6 +175,8 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
 
 
 _EVALUATION_LEASE_SECONDS = 120
+# Set only by explicit lifecycle calls; importing this module stays inert.
+_tracker_shutdown_event = threading.Event()
 
 def _claim_evaluation(row_id: int):
     """Atomically claim one pending evaluation."""
@@ -219,15 +221,16 @@ def _release_evaluation(row_id: int, token: str) -> bool:
 
 def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
     wait = max(0, expiry_ts + 63 - int(time.time()))
-    if wait:
-        time.sleep(wait)
+    if wait and _tracker_shutdown_event.wait(wait):
+        return
     unexpected_failures = 0
     while True:
         token, retry_after, done = _claim_evaluation(row_id)
         if done:
             return
         if token is None:
-            time.sleep(max(1, min(retry_after, 30)))
+            if _tracker_shutdown_event.wait(max(1, min(retry_after, 30))):
+                return
             continue
         try:
             # Three bounded attempts fit comfortably inside the 120-second lease
@@ -245,8 +248,8 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
                     exit_price = 0.0
                 if exit_price > 0:
                     break
-                if attempt < 2:
-                    time.sleep(10)
+                if attempt < 2 and _tracker_shutdown_event.wait(10):
+                    return
 
             if exit_price <= 0 or entry_price <= 0:
                 result = "NO_DATA"
@@ -273,7 +276,8 @@ def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, en
             if unexpected_failures >= 3:
                 logging.error("Signal #%s remains PENDING for recovery on next startup", row_id)
                 return
-            time.sleep(5 * (2 ** (unexpected_failures - 1)))
+            if _tracker_shutdown_event.wait(5 * (2 ** (unexpected_failures - 1))):
+                return
             continue
         return
 
@@ -298,10 +302,12 @@ def _forget_scheduled_signal(row_id: int):
 
 
 def _scheduler_loop():
-    while True:
+    while not _tracker_shutdown_event.is_set():
         with _scheduler_condition:
-            while not _scheduler_heap:
+            while not _scheduler_heap and not _tracker_shutdown_event.is_set():
                 _scheduler_condition.wait()
+            if _tracker_shutdown_event.is_set():
+                return
             due_ts, _, row_id, args = _scheduler_heap[0]
             delay = due_ts - time.time()
             if delay > 0:
@@ -310,6 +316,8 @@ def _scheduler_loop():
             heapq.heappop(_scheduler_heap)
             executor = _scheduler_executor
         try:
+            if _tracker_shutdown_event.is_set():
+                return
             future = executor.submit(_evaluate_after_expiry, *args)
             future.add_done_callback(
                 lambda _future, signal_id=row_id: _forget_scheduled_signal(signal_id)
@@ -330,7 +338,7 @@ def _schedule_evaluation(
     global _scheduler_sequence, _scheduler_executor, _scheduler_thread
     args = (row_id, symbol, tf, direction, entry_price, expiry_ts)
     with _scheduler_condition:
-        if row_id in _scheduler_ids:
+        if _tracker_shutdown_event.is_set() or row_id in _scheduler_ids:
             return False
         _scheduler_ids.add(row_id)
         _scheduler_sequence += 1
@@ -453,14 +461,48 @@ def init_db():
 
 
 def resume_pending_signals():
+    """Queue persisted pending signals; call only during explicit startup."""
     init_db()
     with _connect() as conn:
         rows = conn.execute(
             "SELECT id,ts,symbol,tf,direction,entry_price FROM signals WHERE result='PENDING'"
         ).fetchall()
+    scheduled = 0
     for row_id, ts, symbol, tf, direction, entry in rows:
         expiry = _expiry_timestamp(ts, tf)
-        _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
+        scheduled += bool(_schedule_evaluation(row_id, symbol, tf, direction, entry, expiry))
+    return scheduled
+
+
+def start_tracker():
+    """Initialize storage and resume pending evaluations during application startup."""
+    with _scheduler_condition:
+        _tracker_shutdown_event.clear()
+    try:
+        return resume_pending_signals()
+    except Exception:
+        _tracker_shutdown_event.set()
+        with _scheduler_condition:
+            _scheduler_condition.notify_all()
+        raise
+
+
+def shutdown_tracker(wait: bool = True):
+    """Stop scheduling and drain/cancel workers; safe to call more than once."""
+    global _scheduler_executor, _scheduler_thread
+    with _scheduler_condition:
+        _tracker_shutdown_event.set()
+        _scheduler_heap.clear()
+        _scheduler_ids.clear()
+        thread = _scheduler_thread
+        executor = _scheduler_executor
+        _scheduler_thread = None
+        _scheduler_executor = None
+        _scheduler_condition.notify_all()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=5)
+    if executor is not None:
+        executor.shutdown(wait=wait, cancel_futures=True)
 
 
 def record_signal(
@@ -501,6 +543,3 @@ def record_signal(
         row_id = cur.lastrowid
     _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
 
-
-if os.environ.get("TRADING_BOTS_DISABLE_TRACKER_RESUME") != "1":
-    resume_pending_signals()
