@@ -1,6 +1,7 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 from unified_bot.config import current_engine_environment, engine_env_get
 
 _ENGINE_ENV = current_engine_environment("gold")
@@ -111,9 +112,8 @@ def get_gold_price_comparison() -> str:
         api_base = "https://api." + "twelvedata.com" + "/time_series?"
         params = urllib.parse.urlencode({"symbol": "XAU/USD", "interval": "1day", "outputsize": 3, "apikey": td_key, "timezone": "Asia/Baghdad"})
         req = urllib.request.Request(api_base + params, headers={"User-Agent": "Mozilla/5.0"})
-        SafetyGate.require_external_access("external_http")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            vals = json.loads(resp.read().decode("utf-8")).get("values", [])
+        data = request_json("twelve_data", req, timeout=8)
+        vals = data.get("values", [])
         if len(vals) >= 2:
             curr_p, prev_close = float(vals[0]["close"]), float(vals[1]["close"])
             diff = curr_p - prev_close
