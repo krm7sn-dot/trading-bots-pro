@@ -70,3 +70,21 @@ def test_selecting_pair_exits_close_only_mode(monkeypatch):
     assert context.user_data["pair"] == "EUR/USD"
     assert context.user_data["otc_close_only_mode"] is False
     assert message.replies
+
+
+def test_saved_close_only_data_remains_guarded_after_context_restart(monkeypatch):
+    _enable_handler(monkeypatch)
+    monkeypatch.setattr(signal_bot, "OTC_MANUAL", {"EUR/USD": [1.1, 1.2]})
+    update, message = _update("5")
+    # A fresh Telegram user_data mapping has no in-memory mode flag.
+    context = SimpleNamespace(user_data={"pair": "EUR/USD"})
+
+    monkeypatch.setattr(
+        signal_bot, "get_signal",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("must not fall back to live market data")
+        ),
+    )
+    asyncio.run(signal_bot.receive_otc_closes(update, context))
+
+    assert "إغلاق فقط" in message.replies[0][0]
