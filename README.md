@@ -31,7 +31,7 @@ python -m unified_bot.application
 
 - اضبط مسارات قواعد البيانات منفصلة عبر `GOLD_SIGNAL_DB_PATH` و`QAWI_SIGNAL_DB_PATH`، أو اتركهما فارغين لاستخدام المسارين الافتراضيين المنفصلين.
 - إعدادات المخاطر وGemini مستقلة لكل محرك عبر متغيرات `GOLD_*` و`QAWI_*`.
-- ابدأ بـ `/start` ثم اختر Gold أو Forex. ويمكن استخدام `/gold` و`/forex` و`/goldstats` و`/forexstats`.
+- ابدأ بـ `/start` ثم اختر Gold أو Forex. ويمكن استخدام `/gold` و`/forex` و`/goldstats` و`/forexstats` و`/health`؛ يعرض `/health` حالة المحرك المختار أو حالة المحركين إذا لم يتم اختيار أحدهما.
 - يظل ماسح Gold والبث التلقائيان معطلين افتراضياً. لا تُشغّل الاختبارات polling أو أي اتصالات Telegram أو تداول حي.
 
 ## إعداد Gold
