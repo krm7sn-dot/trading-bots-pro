@@ -22,6 +22,31 @@ def _engine_setting(name: str, default: str = "") -> str:
         return os.environ.get(key, default)
     return os.environ.get(key) or os.environ.get(name, default)
 
+
+def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
+    """Validate risk limits and broker costs before enabling directional signals."""
+    try:
+        limit = float(_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
+        raw = _engine_setting("RISK_COSTS_JSON", "{}") or "{}"
+        costs = json.loads(raw)
+        if not math.isfinite(limit) or limit <= 0 or not isinstance(costs, dict):
+            raise ValueError("invalid risk limit or costs object")
+        missing = []
+        for symbol in required_symbols:
+            cfg = costs.get(symbol)
+            try:
+                spread = float(cfg["spread_price"])
+                commission = float(cfg["commission_bps_round_turn"])
+                if not math.isfinite(spread) or not math.isfinite(commission) or spread < 0 or commission < 0:
+                    raise ValueError("invalid costs")
+            except (KeyError, TypeError, ValueError, OverflowError):
+                missing.append(symbol)
+        if missing:
+            return False, "missing/invalid costs for " + ", ".join(sorted(missing))
+        return True, "risk configuration valid"
+    except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
+        return False, "invalid risk limit or RISK_COSTS_JSON"
+
 from pathlib import Path
 
 BAGHDAD = dt.timezone(dt.timedelta(hours=3))
@@ -78,21 +103,36 @@ def calculate_daily_risk(
     costs: dict,
     max_drawdown_pct: float = 2.0,
 ) -> dict:
-    """Calculate equal-notional signal-proxy equity, net of configured costs."""
+    """Calculate equal-notional signal-proxy equity, failing closed on bad rows."""
     equity = peak = 1.0
     max_drawdown = 0.0
     gross_total = spread_total = commission_total = net_total = 0.0
     unpriced = set()
     processed = 0
+    rejected_rows = 0
 
-    for symbol, direction, entry, exit_price, result in rows:
+    for row in rows:
+        try:
+            symbol, direction, entry, exit_price, result = row
+        except (TypeError, ValueError):
+            rejected_rows += 1
+            continue
         try:
             entry = float(entry)
             exit_price = float(exit_price)
         except (TypeError, ValueError, OverflowError):
+            rejected_rows += 1
             continue
-        if not math.isfinite(entry) or not math.isfinite(exit_price) or entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
+        if (
+            not math.isfinite(entry)
+            or not math.isfinite(exit_price)
+            or entry <= 0
+            or exit_price <= 0
+            or direction not in ("CALL", "PUT")
+        ):
+            rejected_rows += 1
             continue
+
         cfg = costs.get(symbol) if isinstance(costs, dict) else None
         if not isinstance(cfg, dict):
             unpriced.add(str(symbol))
@@ -100,10 +140,15 @@ def calculate_daily_risk(
         try:
             spread_price = float(cfg["spread_price"])
             commission_bps = float(cfg["commission_bps_round_turn"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             unpriced.add(str(symbol))
             continue
-        if not math.isfinite(spread_price) or not math.isfinite(commission_bps) or spread_price < 0 or commission_bps < 0:
+        if (
+            not math.isfinite(spread_price)
+            or not math.isfinite(commission_bps)
+            or spread_price < 0
+            or commission_bps < 0
+        ):
             unpriced.add(str(symbol))
             continue
 
@@ -121,18 +166,22 @@ def calculate_daily_risk(
         max_drawdown = min(max_drawdown, drawdown)
         processed += 1
 
-    costs_complete = not unpriced
+    costs_complete = not unpriced and rejected_rows == 0
     allowed = costs_complete and max_drawdown > -abs(float(max_drawdown_pct))
-    if not costs_complete:
-        reason = "Missing/invalid cost configuration for: " + ", ".join(sorted(unpriced))
-    elif not allowed:
-        reason = f"Daily signal-proxy drawdown limit reached ({max_drawdown:.3f}%)."
-    else:
-        reason = "Daily risk limits OK."
+    reasons = []
+    if unpriced:
+        reasons.append("Missing/invalid cost configuration for: " + ", ".join(sorted(unpriced)))
+    if rejected_rows:
+        reasons.append(f"Rejected invalid risk row(s): {rejected_rows}.")
+    if costs_complete and not allowed:
+        reasons.append(f"Daily signal-proxy drawdown limit reached ({max_drawdown:.3f}%).")
+    if not reasons:
+        reasons.append("Daily risk limits OK.")
     return {
         "allowed": allowed,
-        "reason": reason,
+        "reason": " ".join(reasons),
         "trades": processed,
+        "rejected_rows": rejected_rows,
         "gross_return_pct": gross_total,
         "spread_cost_pct": spread_total,
         "commission_cost_pct": commission_total,
@@ -142,7 +191,6 @@ def calculate_daily_risk(
         "unpriced_symbols": sorted(unpriced),
         "max_daily_drawdown_pct": abs(float(max_drawdown_pct)),
     }
-
 
 def evaluate_daily_risk(
     db_path: str | Path,
@@ -208,6 +256,7 @@ def evaluate_daily_risk(
             "allowed": False,
             "reason": f"Risk data/configuration unavailable ({type(exc).__name__}); signal blocked.",
             "trades": 0,
+            "rejected_rows": 0,
             "gross_return_pct": 0.0,
             "spread_cost_pct": 0.0,
             "commission_cost_pct": 0.0,
@@ -227,6 +276,7 @@ def format_daily_risk_report(report: dict, bot_name: str) -> str:
     return (
         f"\n\n📉 {bot_name} — ملخص المخاطر اليومي (UTC)\n"
         f"الصفقات المقيمة: {report.get('trades', 0)}\n"
+        f"الصفوف المرفوضة: {report.get('rejected_rows', 0)}\n"
         f"العائد الإجمالي: {report.get('gross_return_pct', 0.0):.4f}%\n"
         f"تكلفة السبريد: {report.get('spread_cost_pct', 0.0):.4f}%\n"
         f"العمولات: {report.get('commission_cost_pct', 0.0):.4f}%\n"

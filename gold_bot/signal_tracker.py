@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unified_bot.safety import SafetyGate
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
@@ -140,6 +141,7 @@ def _select_expiry_candle(values: list[dict], expiry_ts: int, now_ts: int, tf: s
 
 def _fetch_td_live_price(symbol: str) -> float:
     """Fetch a tick price for the entry only; exit evaluation uses completed candles."""
+    SafetyGate.require_market_data()
     key = _td_key()
     if not key:
         logging.warning("TD_API_KEY missing; signal cannot be evaluated")
@@ -159,6 +161,7 @@ def _fetch_td_live_price(symbol: str) -> float:
 
 
 def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
+    SafetyGate.require_market_data()
     key = _td_key()
     # One-minute data limits the expiry-price approximation to at most one bar.
     interval = "1min"
@@ -563,7 +566,7 @@ def record_signal(
     tf = tf if tf == "1M" else str(tf).lower()
     direction = str(direction).upper()
     if direction not in ("CALL", "PUT"):
-        return
+        return False
     # Capture decision time before any blocking provider request. Callers pass
     # the timestamp at the point the final direction is confirmed.
     decision_ts = int(signal_ts if signal_ts is not None else time.time())
@@ -575,7 +578,7 @@ def record_signal(
     entry_ts = int(time.time())
     if entry <= 0:
         logging.warning("Skipping %s: no valid entry price", symbol)
-        return
+        return False
     # Serialize duplicate detection and insertion atomically.
     expiry = _expiry_timestamp(entry_ts, tf)
     with _connection() as conn:
@@ -585,11 +588,12 @@ def record_signal(
             (bot, symbol, tf, direction, entry_ts - int(duration * 0.85)),
         ).fetchone()
         if duplicate:
-            return
+            return True
         cur = conn.execute(
             "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason,decision_ts) VALUES(?,?,?,?,?,?,?,?,?)",
             (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
         )
         row_id = cur.lastrowid
     _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
+    return True
 

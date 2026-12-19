@@ -1,5 +1,6 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
+from unified_bot.safety import SafetyGate
 from pathlib import Path
 
 _BASE_DIR = Path(__file__).resolve().parent
@@ -115,6 +116,7 @@ def get_gold_price_comparison() -> str:
         api_base = "https://api." + "twelvedata.com" + "/time_series?"
         params = urllib.parse.urlencode({"symbol": "XAU/USD", "interval": "1day", "outputsize": 3, "apikey": td_key, "timezone": "Asia/Baghdad"})
         req = urllib.request.Request(api_base + params, headers={"User-Agent": "Mozilla/5.0"})
+        SafetyGate.require_external_access("external_http")
         with urllib.request.urlopen(req, timeout=8) as resp:
             vals = json.loads(resp.read().decode("utf-8")).get("values", [])
         if len(vals) >= 2:
@@ -171,6 +173,7 @@ def fetch_usd_calendar(force_fresh: bool = False) -> list[dict]:
     url = "https://nfs.faireconomy." + "media/ff_calendar_thisweek.json"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
+        SafetyGate.require_external_access("external_http")
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if not isinstance(data, list):
@@ -210,6 +213,7 @@ def get_hidden_market_sentiment() -> str:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+            SafetyGate.require_external_access("external_http")
             with urllib.request.urlopen(req, timeout=5) as resp:
                 root = ET.fromstring(resp.read())
             for item in root.findall(".//item")[:8]:
@@ -449,6 +453,7 @@ def _tr_en_to_ar(text: str) -> str:
         q = urllib.parse.quote(text[:450])
         u = "https://" + "api" + "." + "mymemory" + "." + "translated" + "." + "net/get?q=" + q + "&langpair=en|ar"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        SafetyGate.require_external_access("external_http")
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             tr = data.get("responseData", {}).get("translatedText", "")
@@ -493,6 +498,7 @@ def get_breaking_gold_news() -> list:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+            SafetyGate.require_external_access("external_http")
             with urllib.request.urlopen(req, timeout=8) as resp:
                 xml_bytes = resp.read()
             root = ET.fromstring(xml_bytes)
@@ -545,6 +551,7 @@ def _get_live_xau_price() -> str:
     try:
         u = "https://" + "query1" + "." + "finance" + "." + "yahoo" + "." + "com/v8/finance/chart/GC=F?interval=1m&range=1d"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        SafetyGate.require_external_access("external_http")
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             meta = data["chart"]["result"][0]["meta"]

@@ -2,7 +2,8 @@ import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
-from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
+from unified_bot.safety import SafetyGate
+from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
 from gold_bot import news_filter as gold_news_filter
@@ -155,6 +156,7 @@ def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
     })
     url = api_base + params
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if "values" not in data or len(data["values"]) < 10:
@@ -382,6 +384,7 @@ def main_menu(chat_id: int = 0):
 
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
+    SafetyGate.require_telegram_send()
     img_path = os.path.join(PROJECT_DIR, "images", f"{sig.lower()}.jpg")
     sent_media = False
     if os.path.exists(img_path):
@@ -452,7 +455,18 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 report = _append_gold_ai_report(report, ai_result)
                 sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
                 if sig in ("CALL", "PUT"):
-                    bg(record_signal, "Zaqora Gold", "XAU/USD", tf_map[t], sig, report, int(time.time()))
+                    try:
+                        saved = await asyncio.to_thread(
+                            record_signal, "Zaqora Gold", "XAU/USD", tf_map[t],
+                            sig, report, int(time.time()),
+                        )
+                    except Exception as exc:
+                        logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+                        await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+                        return
+                    if not saved:
+                        await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                        return
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -516,7 +530,13 @@ async def auto_scanner_loop(app):
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
-                bg(record_signal, "Zaqora Gold", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
+                saved = await asyncio.to_thread(
+                    record_signal, "Zaqora Gold", "XAU/USD", "5m",
+                    sig_5m, rep_5m, int(time.time()),
+                )
+                if not saved:
+                    logging.error("Gold radar signal persistence failed; broadcast suppressed.")
+                    continue
                 if not BROADCAST_ENABLED:
                     logging.info("Gold signal detected; broadcast is disabled by configuration.")
                     continue
@@ -530,12 +550,7 @@ async def auto_scanner_loop(app):
 
 
 def _unified_dry_run_enabled() -> bool:
-    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"", "0", "false", "no", "off"}:
-        return False
-    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+    return SafetyGate.dry_run_enabled()
 
 
 async def post_init(app):
@@ -543,6 +558,9 @@ async def post_init(app):
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Gold tracker and scanner remain stopped.")
         return
+    risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
+    if not risk_valid:
+        logging.error("RISK_CONFIG_INVALID: %s; directional Gold signals will be blocked.", risk_reason)
     start_tracker()
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
@@ -587,6 +605,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     query = update.callback_query
@@ -630,9 +649,20 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ai_result = await asyncio.to_thread(_run_gold_market_ai, mode, sig, report, ai_context)
         report = _append_gold_ai_report(report, ai_result)
     sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
+    if sig in ("CALL", "PUT"):
+        try:
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora Gold", "XAU/USD", mode,
+                sig, report, int(time.time()),
+            )
+        except Exception as exc:
+            logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+            await query.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+            return
+        if not saved:
+            await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+            return
     await send_signal_with_sticker(context.bot, cid, sig, report)
-    if sig in ('CALL', 'PUT'):
-        bg(record_signal, 'Zaqora Gold', 'XAU/USD', mode, sig, report, int(time.time()))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -701,6 +731,7 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold (All 9 Timeframes) is running...")
+    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 

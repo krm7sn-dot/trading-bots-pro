@@ -51,6 +51,7 @@ def test_missing_key_fails_open_to_original_direction_and_audits(monkeypatch, tm
 
 
 def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch, tmp_path):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "success.log"
@@ -83,6 +84,7 @@ def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch
 
 
 def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch, tmp_path):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import urllib.error
 
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
@@ -155,6 +157,7 @@ def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
 
 
 def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "new-analyzer-success.log"
@@ -201,6 +204,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
 def test_new_market_analyzer_invalid_response_and_network_failure(
     monkeypatch, tmp_path
 ):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import urllib.error
 
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")

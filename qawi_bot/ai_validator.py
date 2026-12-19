@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from unified_bot.safety import SafetyGate
 
 _ENGINE_PREFIX = "QAWI"
 
@@ -79,6 +80,7 @@ def _extract_result(payload: dict) -> dict | None:
 
 
 def _request_with_retries(request: urllib.request.Request) -> dict:
+    SafetyGate.require_ai_provider()
     for attempt in range(_MAX_ATTEMPTS):
         try:
             with urllib.request.urlopen(

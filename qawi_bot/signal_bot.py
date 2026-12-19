@@ -1,6 +1,7 @@
 from qawi_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
+from unified_bot.safety import SafetyGate
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
-from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
+from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini
 from qawi_bot.market_intelligence import build_market_snapshot
 from qawi_bot import news_radar as forex_news_radar
@@ -120,6 +121,9 @@ CACHE_SECONDS = 5
 def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, str]:
     if direction not in ("CALL", "PUT"):
         return direction, report
+    config_valid, config_reason = validate_risk_config(tuple(PAIRS))
+    if not config_valid:
+        return "WAIT", report + "\n\n⛔ RISK_CONFIG_INVALID: " + config_reason
     risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"), required_symbols=(symbol,))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora FX — حظر المخاطر: " + risk["reason"]
@@ -277,6 +281,7 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
         "timezone": "Asia/Baghdad",
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if "values" not in data or len(data["values"]) < 20:
@@ -316,6 +321,7 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
         "timezone": "Asia/Baghdad",
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
@@ -490,6 +496,7 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(message, reply_markup=timeframes_reply_keyboard(pair))
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     query = update.callback_query
@@ -547,11 +554,17 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 _apply_forex_risk, direction, note, pair
             )
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Zaqora FX", pair, timeframe, direction, note, int(time.time()))
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", pair, timeframe,
+                direction, note, int(time.time()),
+            )
+            if not saved:
+                await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                return
     except Exception as exc:
         # Never log exception text or traceback: provider URLs may contain API credentials.
-        logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)
-        await query.message.reply_text("تعذر الاتصال بمصدر بيانات السوق حالياً. حاول بعد قليل.")
+        logging.error("Signal analysis/persistence failed (%s)", type(exc).__name__)
+        await query.message.reply_text("تعذر تأكيد بيانات السوق أو حفظ الإشارة؛ لم يتم إرسالها.")
         return
 
     await query.message.reply_text(f"{timeframe} 🟢 {pair}")
@@ -613,6 +626,7 @@ def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tupl
     return found[0][0], found[0][1], found
 
 async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     if not update.message or not update.message.photo:
@@ -659,7 +673,18 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             _apply_forex_risk, direction, note, best_pair
         )
     if direction in ("CALL", "PUT"):
-        bg(record_signal, "Zaqora FX", best_pair, "1min", direction, note, int(time.time()))
+        try:
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", best_pair, "1min",
+                direction, note, int(time.time()),
+            )
+        except Exception as exc:
+            logging.error("Forex signal persistence failed (%s)", type(exc).__name__)
+            await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+            return
+        if not saved:
+            await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+            return
     await update.message.reply_text(
         f"الأزواج الحقيقية المقروءة: {summary}\n"
         f"الاختيار الأعلى عائداً: {best_pair}"
@@ -687,6 +712,7 @@ def save_otc(data: dict[str, list[float]]) -> None:
 OTC_MANUAL: dict[str, list[float]] = load_otc()
 
 async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     if not update.message or not update.message.text:
@@ -724,7 +750,13 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 _apply_forex_risk, direction, note, pair
             )
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Zaqora FX", pair, tf, direction, note, int(time.time()))
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", pair, tf,
+                direction, note, int(time.time()),
+            )
+            if not saved:
+                await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                return
         sid = stickers.get(direction, "")
         kb = timeframes_reply_keyboard(pair)
         if direction in ("CALL", "PUT", "WAIT") and sid:
@@ -819,18 +851,16 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def _unified_dry_run_enabled() -> bool:
-    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"", "0", "false", "no", "off"}:
-        return False
-    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+    return SafetyGate.dry_run_enabled()
 
 
 async def post_init(app) -> None:
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Forex tracker remains stopped.")
         return
+    risk_valid, risk_reason = validate_risk_config(tuple(PAIRS))
+    if not risk_valid:
+        logging.error("RISK_CONFIG_INVALID: %s; directional Forex signals will be blocked until costs are configured.", risk_reason)
     start_tracker()
 
 async def post_shutdown(app) -> None:
@@ -859,6 +889,7 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
     app.add_handler(CallbackQueryHandler(on_button))
+    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import os, json, time, datetime, logging, math
 from pathlib import Path
 import urllib.request
+from unified_bot.safety import SafetyGate
 
 CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 CACHE_FILE = str(Path(__file__).resolve().parent / "data" / "fx_calendar_cache.json")
@@ -124,6 +125,7 @@ def fetch_forex_calendar(force_fresh: bool = False) -> list:
 
     try:
         req = urllib.request.Request(CAL_URL, headers={"User-Agent": "Mozilla/5.0"})
+        SafetyGate.require_external_access("external_http")
         with urllib.request.urlopen(req, timeout=8) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         if not isinstance(raw, list):
