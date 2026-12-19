@@ -91,3 +91,39 @@ def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
     assert resume_called.is_set()
     assert not module._tracker_shutdown_event.is_set()
     module.shutdown_tracker()
+
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path):
+    module_name = f"nonblocking_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class NonBlockingExecutor:
+        def shutdown(self, *, wait, cancel_futures):
+            assert wait is False
+            assert cancel_futures is True
+
+    module._scheduler_executor = NonBlockingExecutor()
+    module._scheduler_inflight = 1
+    module.shutdown_tracker(wait=False)
+    assert module._tracker_shutdown_event.is_set()
+
+    resume_called = threading.Event()
+    with patch.object(module, "resume_pending_signals", side_effect=lambda: resume_called.set() or 0):
+        restarting = threading.Thread(target=module.start_tracker)
+        restarting.start()
+        assert not resume_called.wait(timeout=0.05)
+        assert restarting.is_alive()
+        assert module._tracker_shutdown_event.is_set()
+
+        # Simulate the old worker's completion callback.
+        module._evaluation_future_done(42)
+        restarting.join(timeout=2)
+
+    assert not restarting.is_alive()
+    assert resume_called.is_set()
+    assert not module._tracker_shutdown_event.is_set()
+    module.shutdown_tracker()

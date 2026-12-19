@@ -309,15 +309,26 @@ _scheduler_ids = set()
 _scheduler_sequence = 0
 _scheduler_executor = None
 _scheduler_thread = None
+_scheduler_inflight = 0
 
 
 def _forget_scheduled_signal(row_id: int):
     with _scheduler_condition:
         _scheduler_ids.discard(row_id)
-        _scheduler_condition.notify()
+        _scheduler_condition.notify_all()
+
+
+def _evaluation_future_done(row_id: int):
+    """Release the in-flight count only after a worker has fully finished."""
+    global _scheduler_inflight
+    with _scheduler_condition:
+        _scheduler_ids.discard(row_id)
+        _scheduler_inflight -= 1
+        _scheduler_condition.notify_all()
 
 
 def _scheduler_loop():
+    global _scheduler_inflight
     while not _tracker_shutdown_event.is_set():
         with _scheduler_condition:
             while not _scheduler_heap and not _tracker_shutdown_event.is_set():
@@ -331,14 +342,18 @@ def _scheduler_loop():
                 continue
             heapq.heappop(_scheduler_heap)
             executor = _scheduler_executor
-        try:
             if _tracker_shutdown_event.is_set():
                 return
+            _scheduler_inflight += 1
+        try:
             future = executor.submit(_evaluate_after_expiry, *args)
             future.add_done_callback(
-                lambda _future, signal_id=row_id: _forget_scheduled_signal(signal_id)
+                lambda _future, signal_id=row_id: _evaluation_future_done(signal_id)
             )
         except Exception as exc:
+            with _scheduler_condition:
+                _scheduler_inflight -= 1
+                _scheduler_condition.notify_all()
             logging.error(
                 "Could not dispatch evaluation for signal #%s (%s)",
                 row_id, type(exc).__name__,
@@ -494,6 +509,10 @@ def start_tracker():
     """Initialize storage and resume pending evaluations during application startup."""
     with _tracker_lifecycle_lock:
         with _scheduler_condition:
+            # A nonblocking shutdown may have returned while old workers are
+            # still unwinding. Keep the stop event set until every future ends.
+            while _tracker_shutdown_event.is_set() and _scheduler_inflight:
+                _scheduler_condition.wait()
             _tracker_shutdown_event.clear()
         try:
             return resume_pending_signals()
@@ -519,7 +538,7 @@ def shutdown_tracker(wait: bool = True):
             _scheduler_executor = None
             _scheduler_condition.notify_all()
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=5)
+            thread.join()
         if executor is not None:
             executor.shutdown(wait=wait, cancel_futures=True)
 
