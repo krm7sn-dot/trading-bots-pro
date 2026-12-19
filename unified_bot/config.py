@@ -29,6 +29,17 @@ class UnifiedConfig:
     token: str
     admin_id: int
     td_api_key: str
+    dry_run: bool = False
+
+
+def parse_bool(value: str | None, *, name: str) -> bool:
+    """Parse an explicit environment boolean; reject ambiguous values."""
+    normalized = str(value or "").strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"", "0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be one of: 1, 0, true, false, yes, no, on, off.")
 
 
 def load_config(environ: dict[str, str] | None = None) -> UnifiedConfig:
@@ -45,4 +56,5 @@ def load_config(environ: dict[str, str] | None = None) -> UnifiedConfig:
     if not td_api_key:
         raise ValueError("TD_API_KEY is required.")
 
-    return UnifiedConfig(token=token, admin_id=int(admin_text), td_api_key=td_api_key)
+    dry_run = parse_bool(env.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN")
+    return UnifiedConfig(token=token, admin_id=int(admin_text), td_api_key=td_api_key, dry_run=dry_run)
