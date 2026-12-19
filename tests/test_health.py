@@ -1,4 +1,8 @@
+import asyncio
+import importlib
 import sqlite3
+
+import pytest
 
 from unified_bot.health import build_health_snapshot, format_health_report
 
@@ -75,3 +79,23 @@ def test_health_snapshot_hides_database_error_details(tmp_path):
     report = format_health_report("Zaqora Gold", snapshot)
     assert str(tmp_path) not in report
     assert "invalid.sqlite3" not in report
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["gold_bot.gold_bot", "qawi_bot.signal_bot"],
+)
+def test_health_command_is_admin_only(monkeypatch, module_name):
+    module = importlib.import_module(module_name)
+    sent = []
+
+    class Message:
+        async def reply_text(self, text):
+            sent.append(text)
+
+    class Update:
+        message = Message()
+
+    monkeypatch.setattr(module, "is_admin", lambda update: False)
+    asyncio.run(module.health_cmd(Update(), None))
+    assert sent == []
