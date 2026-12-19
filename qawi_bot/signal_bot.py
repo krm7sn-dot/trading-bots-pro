@@ -1,6 +1,8 @@
 from signal_tracker import DB_PATH, record_signal
 from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
-from ai_validator import verify_signal_with_gemini
+from ai_validator import analyze_market_with_gemini
+from market_intelligence import build_market_snapshot
+import news_radar as forex_news_radar
 import asyncio
 import sys, os, logging
 from forex_ultra_engine import ForexUltraEngine
@@ -119,7 +121,96 @@ def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, st
     risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"), required_symbols=(symbol,))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora FX — حظر المخاطر: " + risk["reason"]
-    return direction, report + format_daily_risk_report(risk, "Zaqora FX")
+    risk_report = format_daily_risk_report(risk, "Zaqora FX")
+    if "Zaqora FX — ملخص المخاطر اليومي" not in report:
+        report += risk_report
+    return direction, report
+
+def _run_forex_market_ai(pair, timeframe, direction, note, context):
+    """Shadow-only market analysis using existing candles and fresh in-memory caches."""
+    if direction not in ("CALL", "PUT") or not isinstance(context, dict):
+        return None
+    if os.environ.get("AI_SHADOW_ENABLED", "0").strip() != "1":
+        return None
+
+    try:
+        now = time.time()
+        headlines = []
+        radar = getattr(forex_news_radar, "_CACHE", {})
+        if isinstance(radar, dict):
+            age = now - float(radar.get("ts", 0) or 0)
+            cached = radar.get("headlines", [])
+            if 0 <= age < 180 and isinstance(cached, list):
+                headlines = [item for item in cached[:8] if isinstance(item, dict)]
+
+        events = []
+        calendar = getattr(fn, "_MEM", {})
+        if isinstance(calendar, dict):
+            age = now - float(calendar.get("ts", 0) or 0)
+            cached = calendar.get("events")
+            calendar_ttl = max(
+                0.0, float(getattr(fn, "CACHE_TTL", 1800)) - 60.0
+            )
+            if 0 <= age < calendar_ttl and isinstance(cached, list):
+                events = [item for item in cached[:30] if isinstance(item, dict)]
+
+        analysis_tf = context.get("timeframe", timeframe)
+        snapshot = build_market_snapshot(
+            symbol=pair,
+            timeframe=analysis_tf,
+            signal=direction,
+            technical_report=note,
+            ltf_candles=context.get("ltf", []),
+            htf_candles=context.get("htf", []),
+            htf_timeframe=context.get("htf_timeframe", "4h"),
+            headlines=headlines,
+            calendar_events=events,
+        )
+        return analyze_market_with_gemini(
+            pair, analysis_tf, direction, snapshot
+        )
+    except Exception as exc:
+        logging.warning(
+            "Forex shadow market analysis unavailable (%s)",
+            type(exc).__name__,
+        )
+        return None
+
+
+def _append_forex_ai_report(note, analysis):
+    if not isinstance(analysis, dict):
+        return note
+
+    lines = [
+        "",
+        "🧠 تحليل الذكاء الاصطناعي للسوق — Shadow Analysis",
+        f"نظام السوق: {analysis.get('market_regime', 'unclear')}",
+        f"الانحياز: {analysis.get('directional_bias', 'neutral')}",
+        f"تقييم الإشارة: {analysis.get('signal_assessment', 'uncertain')}",
+        f"الثقة التحليلية: {analysis.get('confidence', 0)}% (ليست احتمال ربح)",
+        f"مخاطر الأحداث: {analysis.get('event_risk', 'unknown')}",
+    ]
+
+    drivers = analysis.get("key_drivers", [])
+    if isinstance(drivers, list) and drivers:
+        lines.append("العوامل المؤثرة:")
+        lines.extend(f"• {str(item)}" for item in drivers[:5])
+
+    for label, key in (
+        ("السيناريو الصاعد", "bullish_scenario"),
+        ("السيناريو الهابط", "bearish_scenario"),
+        ("شرط إبطال التحليل", "invalidation_condition"),
+    ):
+        value = analysis.get(key)
+        if isinstance(value, str) and value.strip():
+            lines.append(f"{label}: {value.strip()}")
+
+    summary = analysis.get("summary")
+    if isinstance(summary, str) and summary.strip():
+        lines.append(f"الخلاصة: {summary.strip()}")
+
+    return note + "\n" + "\n".join(lines)
+
 
 def adx(closed: list[dict], period: int = 14) -> float:
     if len(closed) < period + 2:
@@ -186,7 +277,7 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
     _H4_CACHE[pair] = (now, candles)
     return candles
 
-def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
+def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
     tf_map = {
         "1": "1min", "1M": "1min", "1MIN": "1min",
         "1MIN": "1min", "5": "5min", "5M": "5min", "5MIN": "5min",
@@ -228,6 +319,7 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     if not fresh:
         return "WAIT", "⛔ Zaqora FX: " + freshness_reason
     last_closed = candles_ltf[-2]
+    candles_h4 = []
     if is_scalp:
         analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_ltf)
         ultra = analyzer.generate_scalping_signal()
@@ -254,6 +346,13 @@ def get_signal(pair: str, timeframe: str) -> tuple[str, str]:
     )
 
     _CACHE[cache_key] = (now, direction, note)
+    if context_out is not None and direction in ("CALL", "PUT"):
+        context_out.update({
+            "timeframe": api_interval,
+            "ltf": candles_ltf,
+            "htf": candles_h4,
+            "htf_timeframe": "4h",
+        })
     return direction, note
 
 PAIR_LABELS = {
@@ -422,10 +521,21 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     pair = context.user_data.get("pair", DEFAULT_PAIR)
     timeframe = query.data.split(":", 1)[1]
     try:
-        direction, note = await asyncio.to_thread(get_signal, pair, timeframe)
+        ai_context = {}
+        direction, note = await asyncio.to_thread(
+            get_signal, pair, timeframe, ai_context
+        )
+        direction, note = await asyncio.to_thread(
+            _apply_forex_risk, direction, note, pair
+        )
         if direction in ("CALL", "PUT"):
-            direction = await asyncio.to_thread(verify_signal_with_gemini, pair, timeframe, direction, note)
-        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
+            analysis = await asyncio.to_thread(
+                _run_forex_market_ai, pair, timeframe, direction, note, ai_context
+            )
+            note = _append_forex_ai_report(note, analysis)
+            direction, note = await asyncio.to_thread(
+                _apply_forex_risk, direction, note, pair
+            )
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Zaqora FX", pair, timeframe, direction, note, int(time.time()))
     except Exception as exc:
@@ -523,10 +633,21 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     context.user_data["pair"] = best_pair
     summary = " | ".join(f"{pr} ({pc}%)" if pc else pr for pr, pc in all_real[:5])
-    direction, note = await asyncio.to_thread(get_signal, best_pair, "1min")
+    ai_context = {}
+    direction, note = await asyncio.to_thread(
+        get_signal, best_pair, "1min", ai_context
+    )
+    direction, note = await asyncio.to_thread(
+        _apply_forex_risk, direction, note, best_pair
+    )
     if direction in ("CALL", "PUT"):
-        direction = await asyncio.to_thread(verify_signal_with_gemini, best_pair, "1min", direction, note)
-    direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, best_pair)
+        analysis = await asyncio.to_thread(
+            _run_forex_market_ai, best_pair, "1min", direction, note, ai_context
+        )
+        note = _append_forex_ai_report(note, analysis)
+        direction, note = await asyncio.to_thread(
+            _apply_forex_risk, direction, note, best_pair
+        )
     if direction in ("CALL", "PUT"):
         bg(record_signal, "Zaqora FX", best_pair, "1min", direction, note, int(time.time()))
     await update.message.reply_text(
@@ -582,10 +703,21 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if upper_txt in tf_aliases:
         pair = context.user_data.get("pair", DEFAULT_PAIR)
         tf = tf_aliases[upper_txt]
-        direction, note = await asyncio.to_thread(get_signal, pair, tf)
+        ai_context = {}
+        direction, note = await asyncio.to_thread(
+            get_signal, pair, tf, ai_context
+        )
+        direction, note = await asyncio.to_thread(
+            _apply_forex_risk, direction, note, pair
+        )
         if direction in ("CALL", "PUT"):
-            direction = await asyncio.to_thread(verify_signal_with_gemini, pair, tf, direction, note)
-        direction, note = await asyncio.to_thread(_apply_forex_risk, direction, note, pair)
+            analysis = await asyncio.to_thread(
+                _run_forex_market_ai, pair, tf, direction, note, ai_context
+            )
+            note = _append_forex_ai_report(note, analysis)
+            direction, note = await asyncio.to_thread(
+                _apply_forex_risk, direction, note, pair
+            )
         if direction in ("CALL", "PUT"):
             bg(record_signal, "Zaqora FX", pair, tf, direction, note, int(time.time()))
         sid = stickers.get(direction, "")

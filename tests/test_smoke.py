@@ -593,7 +593,7 @@ def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkey
         assert claim is None, (bot, claim)
 
 
-def test_forex_calendar_ignores_malformed_items_and_cache_records(tmp_path, monkeypatch):
+def test_forex_calendar_normalizes_rows_but_rejects_malformed_cache(tmp_path, monkeypatch):
     import json
     module = load("forex_news_validation_test", ROOT / "qawi_bot" / "forex_news.py")
     normalized = module._normalize([
@@ -606,8 +606,14 @@ def test_forex_calendar_ignores_malformed_items_and_cache_records(tmp_path, monk
     cache = tmp_path / "calendar.json"
     monkeypatch.setattr(module, "CACHE_FILE", str(cache))
     cache.write_text(json.dumps({"events": [None, {"country": "USD", "impact": "High", "ts": 1, "title": "CPI"}, {"country": "BAD", "impact": "High", "ts": 2}]}), encoding="utf-8")
-    loaded = module._read_cache_file()
-    assert loaded == [{"country": "USD", "impact": "High", "ts": 1.0, "title": "CPI"}]
+    assert module._read_cache_file() is None
+    cache.write_text(json.dumps({"events": [
+        {"country": "USD", "impact": "High", "ts": 1, "title": "CPI"},
+        {"country": "CNY", "impact": "High", "ts": 2, "title": "Other event"},
+    ]}), encoding="utf-8")
+    assert module._read_cache_file() == [
+        {"country": "USD", "impact": "High", "ts": 1.0, "title": "CPI"}
+    ]
 
 
 def test_qawi_close_only_otc_input_is_not_misreported_as_a_market_signal():
@@ -760,12 +766,20 @@ def test_scalping_volume_spike_requires_complete_real_volume():
         assert estimated_result["confidence"] == 76
 
 
-def test_final_signal_poc_points_require_real_volume():
+def test_final_signal_poc_points_require_real_volume(monkeypatch):
+    import datetime as dt
+
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 12, 0, tzinfo=tz)
+
     for bot in ("qawi_bot", "gold_bot"):
         analyzer = load(
             f"{bot}_final_volume_test",
             ROOT / bot / "pro_analyzer.py",
         )
+        monkeypatch.setattr(analyzer, "datetime", FixedDateTime)
         instance = analyzer.MegaMarketAnalyzer(
             [{
                 "open": 100.0, "high": 102.0,
@@ -1265,3 +1279,252 @@ def test_forex_menu_only_exposes_risk_supported_pairs():
     assert "ordered_28" not in source
     assert "all_pairs = SUPPORTED_PAIRS" in source
     assert "all_valid_pairs = SUPPORTED_PAIRS" in source
+
+
+def test_news_radar_cache_freshness_and_failed_feeds(monkeypatch):
+    from types import SimpleNamespace
+
+    for bot in ("gold_bot", "qawi_bot"):
+        module = load(
+            f"{bot}_news_radar_test",
+            ROOT / bot / "news_radar.py",
+        )
+        monkeypatch.setattr(
+            module, "time", SimpleNamespace(time=lambda: 1000.0)
+        )
+
+        module._CACHE.update(
+            ts=100.0,
+            headlines=[{"title": "Expired headline"}],
+        )
+        monkeypatch.setattr(
+            module.urllib.request,
+            "urlopen",
+            lambda *args, **kwargs: (_ for _ in ()).throw(OSError("offline")),
+        )
+        result = module.get_live_market_news()
+        assert "Expired headline" not in result, (bot, result)
+
+        module._CACHE.update(
+            ts=950.0,
+            headlines=[{"title": "Fresh headline"}],
+        )
+        result = module.get_live_market_news()
+        assert "Fresh headline" in result, (bot, result)
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"<rss><channel></channel></rss>"
+
+        module._CACHE.update(
+            ts=100.0,
+            headlines=[{"title": "Old headline"}],
+        )
+        monkeypatch.setattr(
+            module.urllib.request,
+            "urlopen",
+            lambda *args, **kwargs: FakeResponse(),
+        )
+        result = module.get_live_market_news()
+        assert "Old headline" not in result, (bot, result)
+        assert module._CACHE["ts"] == 1000.0, (bot, module._CACHE)
+        assert module._CACHE["headlines"] == [], (bot, module._CACHE)
+
+
+def test_calendar_fail_closed_gold_and_forex(tmp_path, monkeypatch):
+    import urllib.error
+
+    forex = load("forex_calendar_fail_closed_test", ROOT / "qawi_bot" / "forex_news.py")
+    monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "fx.json"))
+    forex._MEM.update(ts=0.0, events=None, available=False, retry_ts=0.0)
+    monkeypatch.setattr(
+        forex.urllib.request, "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("offline"))
+    )
+    assert forex.is_pair_in_news_danger("EUR/USD") is True
+    assert forex._MEM["available"] is False
+
+    gold = load("gold_calendar_fail_closed_test", ROOT / "gold_bot" / "news_filter.py")
+    gold._CALENDAR_CACHE.update(ts=0.0, events=[], available=False)
+    monkeypatch.setattr(
+        gold.urllib.request, "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("offline"))
+    )
+    status = gold.check_gold_news_status(20)
+    assert status["available"] is False
+    assert status["danger"] is True
+
+
+def test_valid_empty_calendar_is_available_for_gold_and_forex(tmp_path, monkeypatch):
+    import json
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return b"[]"
+
+    forex = load("forex_calendar_empty_test", ROOT / "qawi_bot" / "forex_news.py")
+    monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "fx-empty.json"))
+    forex._MEM.update(ts=0.0, events=None, available=False, retry_ts=0.0)
+    monkeypatch.setattr(forex.urllib.request, "urlopen", lambda *a, **k: Response())
+    assert forex.is_pair_in_news_danger("EUR/USD") is False
+    assert forex._MEM["available"] is True
+    assert forex._MEM["events"] == []
+
+    gold = load("gold_calendar_empty_test", ROOT / "gold_bot" / "news_filter.py")
+    gold._CALENDAR_CACHE.update(ts=0.0, events=[], available=False)
+    monkeypatch.setattr(gold.urllib.request, "urlopen", lambda *a, **k: Response())
+    gold.fetch_usd_calendar(force_fresh=True)
+    status = gold.check_gold_news_status(20)
+    assert status["available"] is True
+    assert status["danger"] is False
+
+
+def test_calendars_reject_only_invalid_rows(tmp_path, monkeypatch):
+    import json
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps([
+                None, {}, {"country": "USD", "impact": "High", "date": "bad", "title": "CPI"}
+            ]).encode()
+
+    forex = load("fx_invalid_calendar_rows", ROOT / "qawi_bot" / "forex_news.py")
+    monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(forex.urllib.request, "urlopen", lambda *a, **k: Response())
+    assert forex.is_pair_in_news_danger("EUR/USD") is True
+    assert forex._MEM["available"] is False
+
+    gold = load("gold_invalid_calendar_rows", ROOT / "gold_bot" / "news_filter.py")
+    status = gold.check_gold_news_status(20)
+    assert status["available"] is False
+    assert status["danger"] is True
+
+
+def test_gold_calendar_danger_window_crosses_baghdad_midnight(monkeypatch):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    class FrozenDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 19, 20, 55, tzinfo=dt.timezone.utc).astimezone(tz)
+
+    gold = load("gold_midnight_calendar", ROOT / "gold_bot" / "news_filter.py")
+    monkeypatch.setattr(gold, "datetime", SimpleNamespace(
+        datetime=FrozenDateTime, timezone=dt.timezone, timedelta=dt.timedelta
+    ))
+    gold._CALENDAR_CACHE.update(ts=1.0, available=True, events=[{
+        "country": "USD", "impact": "High", "title": "CPI",
+        "date": "2026-12-19T21:05:00+00:00",
+    }])
+    monkeypatch.setattr(gold, "fetch_usd_calendar", lambda **kwargs: gold._CALENDAR_CACHE["events"])
+    status = gold.check_gold_news_status(20)
+    assert status["available"] is True
+    assert status["danger"] is True
+
+
+def test_forex_calendar_danger_uses_elapsed_time_across_midnight(monkeypatch):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    forex = load("fx_midnight_calendar", ROOT / "qawi_bot" / "forex_news.py")
+    rows = forex._normalize([{
+        "country": "USD", "impact": "High", "title": "CPI",
+        "date": "2026-12-19T21:05:00+00:00",
+    }])
+    now = dt.datetime(2026, 12, 19, 20, 55, tzinfo=dt.timezone.utc).timestamp()
+    assert len(rows) == 1
+    assert 0 < rows[0]["ts"] - now <= 20 * 60
+    monkeypatch.setattr(forex, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(forex, "fetch_forex_calendar", lambda: rows)
+    forex._MEM["available"] = True
+    assert forex.is_pair_in_news_danger("EUR/USD", 20) is True
+
+
+def test_news_radar_joins_headlines_with_real_newlines(monkeypatch):
+    from email.utils import formatdate
+    import time
+
+    date = formatdate(time.time(), usegmt=True)
+    rss = (
+        f"<rss><channel><item><title>Gold rises</title><pubDate>{date}</pubDate></item>"
+        f"<item><title>Gold outlook</title><pubDate>{date}</pubDate></item></channel></rss>"
+    ).encode()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return rss
+
+    for folder in ("gold_bot", "qawi_bot"):
+        radar = load(folder + "_newline_radar", ROOT / folder / "news_radar.py")
+        monkeypatch.setattr(radar, "FEEDS", ["https://example.test/feed"])
+        monkeypatch.setattr(radar.urllib.request, "urlopen", lambda *a, **k: Response())
+        for _ in range(2):  # Fresh response and cached response.
+            result = radar.get_live_market_news()
+            assert result.splitlines() == ["- Gold rises", "- Gold outlook"]
+            assert chr(92) + "n" not in result
+
+
+def test_calendars_reject_mixed_rows_and_accept_valid_unmatched(tmp_path, monkeypatch):
+    import json
+
+    valid = {"country": "CNY", "impact": "High", "title": "Other event",
+             "date": "2026-12-19T21:05:00+00:00"}
+    invalid = {"country": "USD", "impact": "High", "title": "CPI", "date": "bad"}
+    payload = [valid]
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode()
+
+    gold = load("gold_mixed_calendar", ROOT / "gold_bot" / "news_filter.py")
+    forex = load("fx_mixed_calendar", ROOT / "qawi_bot" / "forex_news.py")
+    monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "calendar.json"))
+    monkeypatch.setattr(gold.urllib.request, "urlopen", lambda *a, **k: Response())
+    assert gold.fetch_usd_calendar(force_fresh=True) == []
+    assert gold._CALENDAR_CACHE["available"] is True
+    assert forex.fetch_forex_calendar(force_fresh=True) == []
+    assert forex._MEM["available"] is True
+
+    for bad_date in ("bad", "2026-12-19"):
+        payload[:] = [valid, dict(invalid, date=bad_date)]
+        assert gold.fetch_usd_calendar(force_fresh=True) == []
+        assert gold.check_gold_news_status()["danger"] is True
+        assert gold._CALENDAR_CACHE["available"] is False
+        assert forex.fetch_forex_calendar(force_fresh=True) == []
+        assert forex.is_pair_in_news_danger("EUR/USD") is True
+        assert forex._MEM["available"] is False
+
+    payload.clear()
+    assert gold.fetch_usd_calendar(force_fresh=True) == []
+    assert gold._CALENDAR_CACHE["available"] is True
+    assert forex.fetch_forex_calendar(force_fresh=True) == []
+    assert forex._MEM["available"] is True
