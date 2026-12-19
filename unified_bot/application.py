@@ -181,14 +181,18 @@ async def _start_engines(app: Application, engines: Any) -> None:
 
 
 async def _stop_engines(app: Application, engines: Any) -> None:
-    errors = []
-    for engine in (engines.forex, engines.gold):
+    failures = []
+    for engine_name, engine in (("Forex", engines.forex), ("Gold", engines.gold)):
         try:
             await engine.post_shutdown(app)
         except Exception as exc:
-            errors.append(type(exc).__name__)
-    if errors:
-        logging.error("Unified engine shutdown had %s error(s)", len(errors))
+            failures.append((engine_name, type(exc).__name__))
+            logging.error(
+                "Unified %s engine shutdown failed (%s)",
+                engine_name, type(exc).__name__,
+            )
+    if failures:
+        logging.error("Unified shutdown completed with %s engine failure(s)", len(failures))
 
 
 def build_application(
@@ -286,6 +290,10 @@ def build_application(
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [ZAQORA] %(levelname)s %(name)s: %(message)s",
+    )
     app = build_application()
     if parse_bool(os.environ.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
         print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
