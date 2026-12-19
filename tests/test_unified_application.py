@@ -431,3 +431,44 @@ def test_real_engine_build_requires_market_data_key(monkeypatch):
             token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
             admin_id=77,
         )
+
+
+def test_unified_config_parses_dry_run_strictly():
+    base = {
+        "ZAQORA_BOT_TOKEN": "test-token",
+        "ADMIN_ID": "77",
+        "TD_API_KEY": "test-market-key",
+    }
+    assert load_config({**base, "UNIFIED_DRY_RUN": "1"}).dry_run is True
+    assert load_config({**base, "UNIFIED_DRY_RUN": "false"}).dry_run is False
+    with pytest.raises(ValueError, match="UNIFIED_DRY_RUN"):
+        load_config({**base, "UNIFIED_DRY_RUN": "sometimes"})
+
+
+def test_unified_dry_run_skips_engine_lifecycle(monkeypatch):
+    from unified_bot import application as unified_application
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    engines = _engines()
+    app = unified_application.build_application(
+        token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        admin_id=77,
+        engines=engines,
+    )
+    asyncio.run(app.post_init(app))
+    assert engines.gold.lifecycle == []
+    assert engines.forex.lifecycle == []
+    assert app.running is False
+
+
+def test_unified_dry_run_main_never_starts_polling(monkeypatch):
+    from unified_bot import application as unified_application
+
+    class PollingMustNotStart:
+        def run_polling(self, **kwargs):
+            raise AssertionError("polling must not start in dry-run mode")
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(unified_application, "build_application", lambda: PollingMustNotStart())
+    unified_application.main()
