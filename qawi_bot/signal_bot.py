@@ -1,6 +1,7 @@
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
-from unified_bot.persistence import SignalPersistenceError, persist_before_delivery
+from unified_bot.persistence import SignalPersistenceError
+from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini
@@ -560,22 +561,27 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.message.reply_text("تعذر تأكيد بيانات السوق أو حفظ الإشارة؛ لم يتم إرسالها.")
         return
 
-    async def deliver_forex_signal():
-        await query.message.reply_text(f"{timeframe} 🟢 {pair}")
+    def forex_outbox_messages(chat_id: int):
+        messages = [telegram_message(chat_id, text=f"{timeframe} 🟢 {pair}")]
         sticker_id = stickers.get(direction, "")
         if direction in ("CALL", "PUT", "WAIT") and sticker_id:
-            try:
-                await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
-            except Exception as exc:
-                logging.warning("Signal media send failed (%s)", type(exc).__name__)
-        await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
-        await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
+            if sticker_id.startswith("CAAC"):
+                messages.append(telegram_message(chat_id, sticker=sticker_id))
+            else:
+                messages.append(telegram_message(chat_id, photo=sticker_id))
+        messages.extend([
+            telegram_message(chat_id, text=f"{direction} — {pair} ({timeframe})\\n{note}"),
+            telegram_message(chat_id, text="اختر المدة التالية:", reply_markup=timeframe_keyboard(pair)),
+        ])
+        return messages
 
     if direction in ("CALL", "PUT"):
         try:
-            await persist_before_delivery(
-                record_signal, deliver_forex_signal,
-                "Zaqora FX", pair, timeframe, direction, note, int(time.time()),
+            await persist_signal_and_dispatch(
+                record_signal, str(DB_PATH), context.bot,
+                delivery_key=f"chat:{query.message.chat_id}",
+                messages=forex_outbox_messages(query.message.chat_id),
+                record_args=("Zaqora FX", pair, timeframe, direction, note, int(time.time())),
             )
         except SignalPersistenceError:
             logging.error("Forex signal persistence was not confirmed; delivery blocked.")
@@ -677,27 +683,35 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         direction, note = await asyncio.to_thread(
             _apply_forex_risk, direction, note, best_pair
         )
-    async def deliver_best_pair_signal():
-        await update.message.reply_text(
-            f"الأزواج الحقيقية المقروءة: {summary}\n"
-            f"الاختيار الأعلى عائداً: {best_pair}"
-            + (f" ({best_payout}%)" if best_payout else "")
-            + f"\n\n1min 🟢 {best_pair}"
-        )
+    def best_pair_outbox_messages(chat_id: int):
+        messages = [telegram_message(
+            chat_id,
+            text=(
+                f"الأزواج الحقيقية المقروءة: {summary}\\n"
+                f"الاختيار الأعلى عائداً: {best_pair}"
+                + (f" ({best_payout}%)" if best_payout else "")
+                + f"\\n\\n1min 🟢 {best_pair}"
+            ),
+        )]
         sticker_id = stickers.get(direction, "")
         if direction in ("CALL", "PUT", "WAIT") and sticker_id:
-            try:
-                await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
-            except Exception as exc:
-                logging.warning("Signal media send failed (%s)", type(exc).__name__)
-        await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
-        await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
+            if sticker_id.startswith("CAAC"):
+                messages.append(telegram_message(chat_id, sticker=sticker_id))
+            else:
+                messages.append(telegram_message(chat_id, photo=sticker_id))
+        messages.extend([
+            telegram_message(chat_id, text=f"الإشارة: {direction} — {best_pair} (1min)\\n{note}"),
+            telegram_message(chat_id, text="اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair)),
+        ])
+        return messages
 
     if direction in ("CALL", "PUT"):
         try:
-            await persist_before_delivery(
-                record_signal, deliver_best_pair_signal,
-                "Zaqora FX", best_pair, "1min", direction, note, int(time.time()),
+            await persist_signal_and_dispatch(
+                record_signal, str(DB_PATH), context.bot,
+                delivery_key=f"chat:{update.effective_chat.id}",
+                messages=best_pair_outbox_messages(update.effective_chat.id),
+                record_args=("Zaqora FX", best_pair, "1min", direction, note, int(time.time())),
             )
         except SignalPersistenceError:
             logging.error("Forex signal persistence was not confirmed; delivery blocked.")
@@ -755,21 +769,27 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
             direction, note = await asyncio.to_thread(
                 _apply_forex_risk, direction, note, pair
             )
-        async def deliver_otc_signal():
+        def otc_outbox_messages(chat_id: int):
+            messages = []
             sid = stickers.get(direction, "")
-            kb = timeframes_reply_keyboard(pair)
             if direction in ("CALL", "PUT", "WAIT") and sid:
-                try:
-                    await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
-                except Exception as exc:
-                    logging.warning("Signal media send failed (%s)", type(exc).__name__)
-            await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
+                if sid.startswith("CAAC"):
+                    messages.append(telegram_message(chat_id, sticker=sid))
+                else:
+                    messages.append(telegram_message(chat_id, photo=sid))
+            messages.append(telegram_message(
+                chat_id, text=f"{direction} — {pair} ({tf})\\n{note}",
+                reply_markup=timeframes_reply_keyboard(pair),
+            ))
+            return messages
 
         if direction in ("CALL", "PUT"):
             try:
-                await persist_before_delivery(
-                    record_signal, deliver_otc_signal,
-                    "Zaqora FX", pair, tf, direction, note, int(time.time()),
+                await persist_signal_and_dispatch(
+                    record_signal, str(DB_PATH), context.bot,
+                    delivery_key=f"chat:{update.effective_chat.id}",
+                    messages=otc_outbox_messages(update.effective_chat.id),
+                    record_args=("Zaqora FX", pair, tf, direction, note, int(time.time())),
                 )
             except SignalPersistenceError:
                 logging.error("Forex OTC signal persistence was not confirmed; delivery blocked.")
