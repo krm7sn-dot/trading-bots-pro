@@ -56,10 +56,17 @@ class ProviderCoordinator:
     @staticmethod
     def _request_key(request: urllib.request.Request) -> str:
         body = request.data or b""
+        # Include a digest of every header so credentials and tenant-specific
+        # headers partition cache/in-flight entries without exposing their values.
+        headers = b"\0".join(
+            name.lower().encode() + b":" + value.encode()
+            for name, value in sorted(request.header_items(), key=lambda item: item[0].lower())
+        )
         material = b"\0".join((
             request.get_method().encode(),
             request.full_url.encode(),
             hashlib.sha256(body).digest(),
+            hashlib.sha256(headers).digest(),
         ))
         return hashlib.sha256(material).hexdigest()
 
