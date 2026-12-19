@@ -17,7 +17,6 @@ from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 from unified_bot.outbox import enqueue_in_transaction, init_outbox
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
 
 
@@ -39,15 +38,15 @@ def _load_local_env():
             logging.warning("Could not read environment file %s", env_file)
 
 
-_load_local_env()
-_DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
+if os.environ.get("ZAQORA_UNIFIED_MODE") != "1":
+    _load_local_env()
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
 _DB_ENV = "GOLD_SIGNAL_DB_PATH"
 if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
     _configured_db = os.environ.get(_DB_ENV)
 else:
     _configured_db = os.environ.get(_DB_ENV) or os.environ.get("SIGNAL_DB_PATH")
-DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser()
+DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser().resolve()
 
 # Keep these aliases compatible with the timeframe names used by both bots.
 TF_INTERVALS = {
