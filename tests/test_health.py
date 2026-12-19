@@ -43,6 +43,8 @@ def test_health_snapshot_reports_aggregate_outbox_state_without_payloads(tmp_pat
         "dead": 1,
         "oldest_queued_age_seconds": 100,
         "worker": "running",
+        "risk_config": "unknown",
+        "risk_reason": "",
     }
     report = format_health_report("Zaqora FX", snapshot)
     assert "987654" not in report
@@ -64,6 +66,7 @@ def test_health_snapshot_handles_uninitialized_outbox(tmp_path):
     assert snapshot["outbox"] == "not_initialized"
     assert snapshot["pending"] == 0
     assert snapshot["worker"] == "not_started"
+    assert snapshot["risk_config"] == "unknown"
 
 
 def test_health_snapshot_hides_database_error_details(tmp_path):
@@ -99,3 +102,23 @@ def test_health_command_is_admin_only(monkeypatch, module_name):
     monkeypatch.setattr(module, "is_admin", lambda update: False)
     asyncio.run(module.health_cmd(Update(), None))
     assert sent == []
+
+
+def test_health_report_explains_invalid_risk_configuration_without_raw_details(tmp_path):
+    db = tmp_path / "signals.sqlite3"
+    with sqlite3.connect(db):
+        pass
+
+    snapshot = build_health_snapshot(
+        db,
+        mode="live",
+        worker_status="running",
+        risk_status="invalid",
+        risk_reason="missing/invalid costs for XAU/USD\\n",
+        now=1000,
+    )
+    report = format_health_report("Zaqora Gold", snapshot)
+
+    assert "غير صالح" in report
+    assert "سبب الحظر: missing/invalid costs for XAU/USD" in report
+    assert "\\n" not in report
