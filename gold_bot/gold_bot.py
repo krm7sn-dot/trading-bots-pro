@@ -4,6 +4,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.persistence import SignalPersistenceError
+from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import (
     persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
     telegram_message, run_outbox_worker,
@@ -705,6 +706,25 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_signal_with_sticker(context.bot, cid, sig, report)
 
 
+async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update) or not update.message:
+        return
+    worker_status = (
+        "running" if _OUTBOX_TASK is not None and not _OUTBOX_TASK.done()
+        else "stopped" if _OUTBOX_TASK is not None
+        else "not_started"
+    )
+    snapshot = await asyncio.to_thread(
+        build_health_snapshot,
+        DB_PATH,
+        mode="dry_run" if _unified_dry_run_enabled() else "live",
+        worker_status=worker_status,
+    )
+    await update.message.reply_text(
+        format_health_report("Zaqora Gold", snapshot)
+    )
+
+
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         return
@@ -764,6 +784,7 @@ if __name__ == "__main__":
     app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(CommandHandler("health", health_cmd))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold (All 9 Timeframes) is running...")

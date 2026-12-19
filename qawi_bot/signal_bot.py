@@ -1,6 +1,7 @@
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.persistence import SignalPersistenceError
+from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
@@ -861,6 +862,25 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
 
+async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update) or not update.message:
+        return
+    worker_status = (
+        "running" if _OUTBOX_TASK is not None and not _OUTBOX_TASK.done()
+        else "stopped" if _OUTBOX_TASK is not None
+        else "not_started"
+    )
+    snapshot = await asyncio.to_thread(
+        build_health_snapshot,
+        DB_PATH,
+        mode="dry_run" if _unified_dry_run_enabled() else "live",
+        worker_status=worker_status,
+    )
+    await update.message.reply_text(
+        format_health_report("Zaqora FX", snapshot)
+    )
+
+
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         return
@@ -959,6 +979,7 @@ def main() -> None:
     app = Application.builder().token(TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(CommandHandler("health", health_cmd))
     app.add_handler(MessageHandler(filters.Sticker.ALL, save_sticker))
     app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
