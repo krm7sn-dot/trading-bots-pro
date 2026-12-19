@@ -1,0 +1,35 @@
+from __future__ import annotations
+import json
+import pytest
+from tools.secrets_vault import VaultError, decrypt_values, encrypt_values, export_env, import_env, parse_env
+
+def test_encrypt_decrypt_round_trip_hides_plaintext():
+ values={"ZAQORA_BOT_TOKEN":"test-token-value","ADMIN_ID":"123456"}
+ blob=encrypt_values(values,"a-long-test-passphrase")
+ assert b"test-token-value" not in blob
+ assert decrypt_values(blob,"a-long-test-passphrase")==values
+
+def test_wrong_password_and_tampering_fail_closed():
+ blob=encrypt_values({"TD_API_KEY":"sample-key"},"a-long-test-passphrase")
+ with pytest.raises(VaultError): decrypt_values(blob,"a-different-passphrase")
+ payload=json.loads(blob); payload["ciphertext"]=payload["ciphertext"][:-4]+"AAAA"
+ with pytest.raises(VaultError): decrypt_values(json.dumps(payload).encode(),"a-long-test-passphrase")
+
+def test_rejects_unknown_keys_and_short_passphrases():
+ with pytest.raises(VaultError): encrypt_values({"UNRELATED_SECRET":"value"},"a-long-test-passphrase")
+ with pytest.raises(VaultError): encrypt_values({"ADMIN_ID":"123"},"short")
+
+def test_parse_env_only_keeps_supported_nonempty_values():
+ assert parse_env("ZAQORA_BOT_TOKEN=abc\nADMIN_ID=\nUNKNOWN_SECRET=hide\nGOLD_AI_SHADOW_ENABLED=0\n")=={
+  "ZAQORA_BOT_TOKEN":"abc","GOLD_AI_SHADOW_ENABLED":"0"}
+
+def test_import_export_round_trip(tmp_path):
+ source=tmp_path/".env"; vault=tmp_path/".secrets.vault"
+ template=tmp_path/".env.example"; output=tmp_path/"restored.env"
+ source.write_text("ZAQORA_BOT_TOKEN=secret-token\nADMIN_ID=42\n",encoding="utf-8")
+ template.write_text("# config\nZAQORA_BOT_TOKEN=\nADMIN_ID=\nTD_API_KEY=\nGOLD_AI_SHADOW_ENABLED=0\n",encoding="utf-8")
+ assert import_env(source,vault,"a-long-test-passphrase")==["ADMIN_ID","ZAQORA_BOT_TOKEN"]
+ assert export_env(vault,template,output,"a-long-test-passphrase")==["ADMIN_ID","ZAQORA_BOT_TOKEN"]
+ result=output.read_text(encoding="utf-8")
+ assert "ZAQORA_BOT_TOKEN=secret-token" in result and "ADMIN_ID=42" in result
+ assert "TD_API_KEY=" in result and "GOLD_AI_SHADOW_ENABLED=0" in result
