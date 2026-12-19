@@ -1,4 +1,5 @@
 from qawi_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
+from unified_bot.safety import SafetyGate
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from qawi_bot.ai_validator import analyze_market_with_gemini
@@ -490,6 +491,7 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(message, reply_markup=timeframes_reply_keyboard(pair))
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     query = update.callback_query
@@ -819,12 +821,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def _unified_dry_run_enabled() -> bool:
-    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"", "0", "false", "no", "off"}:
-        return False
-    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+    return SafetyGate.dry_run_enabled()
 
 
 async def post_init(app) -> None:
@@ -859,6 +856,7 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
     app.add_handler(CallbackQueryHandler(on_button))
+    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 if __name__ == "__main__":
