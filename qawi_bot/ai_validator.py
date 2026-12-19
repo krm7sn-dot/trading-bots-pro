@@ -108,7 +108,7 @@ def analyze_market_with_gemini(
         return None
 
     try:
-        from market_intelligence import (
+        from qawi_bot.market_intelligence import (
             build_gemini_prompt,
             validate_gemini_analysis,
         )
