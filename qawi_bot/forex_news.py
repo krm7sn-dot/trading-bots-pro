@@ -125,7 +125,7 @@ def fetch_forex_calendar(force_fresh: bool = False) -> list:
 
     try:
         req = urllib.request.Request(CAL_URL, headers={"User-Agent": "Mozilla/5.0"})
-        raw = request_json_data("forex_calendar", req, timeout=8)
+        raw = request_json_data("economic_calendar", req, timeout=8)
         if not isinstance(raw, list):
             raise ValueError("invalid calendar response")
         if any(_calendar_row(item) is None for item in raw):
