@@ -1,0 +1,109 @@
+"""Tests for the SQLite delivery outbox; no Telegram or network is used."""
+import asyncio
+import json
+import sqlite3
+
+import pytest
+
+from unified_bot.outbox import (
+    OutboxError,
+    claim_pending,
+    dispatch_pending,
+    enqueue,
+    init_outbox,
+)
+
+
+def _rows(path):
+    with sqlite3.connect(path) as conn:
+        return conn.execute(
+            "SELECT idempotency_key, state, attempts, last_error FROM delivery_outbox ORDER BY id"
+        ).fetchall()
+
+
+def test_enqueue_is_idempotent_and_rejects_payload_conflicts(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    first = enqueue(db, "signal:gold:123:chat:7", {"chat_id": 7, "text": "CALL"}, now=100)
+    second = enqueue(db, "signal:gold:123:chat:7", {"text": "CALL", "chat_id": 7}, now=200)
+
+    assert first == second
+    assert len(_rows(db)) == 1
+    with pytest.raises(OutboxError, match="different payload"):
+        enqueue(db, "signal:gold:123:chat:7", {"chat_id": 7, "text": "PUT"})
+
+
+def test_claim_lease_expires_and_is_recoverable_after_restart(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "fx:1:chat:9", {"chat_id": 9, "text": "CALL"}, now=100)
+
+    first = claim_pending(db, now=100, lease_seconds=30)
+    assert len(first) == 1
+    assert first[0]["attempt"] == 1
+    assert claim_pending(db, now=129) == []
+
+    recovered = claim_pending(db, now=130, lease_seconds=30)
+    assert len(recovered) == 1
+    assert recovered[0]["id"] == first[0]["id"]
+    assert recovered[0]["attempt"] == 2
+    assert recovered[0]["lease_owner"] != first[0]["lease_owner"]
+
+
+def test_dispatch_marks_success_and_retries_failure_without_leaking_error(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "gold:2:chat:5", {"chat_id": 5, "text": "CALL"})
+    enqueue(db, "gold:3:chat:5", {"chat_id": 5, "text": "PUT"})
+    sent = []
+
+    async def sender(payload):
+        if payload["text"] == "PUT":
+            raise RuntimeError("secret token must never be stored")
+        sent.append(payload)
+
+    result = asyncio.run(dispatch_pending(db, sender, limit=10))
+    rows = _rows(db)
+
+    assert result == {"claimed": 2, "delivered": 1, "retried": 1}
+    assert sent == [{"chat_id": 5, "text": "CALL"}]
+    assert rows[0][1:] == ("delivered", 1, None)
+    assert rows[1][1] == "pending"
+    assert rows[1][2] == 1
+    assert rows[1][3] == "RuntimeError"
+    assert "secret token" not in json.dumps(rows)
+
+
+def test_retry_limit_moves_poison_message_to_dead_letter(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "bad:1", {"text": "invalid"})
+    first = claim_pending(db, max_attempts=1)
+    assert len(first) == 1
+
+    from unified_bot.outbox import release_for_retry
+
+    assert release_for_retry(
+        db, first[0]["id"], first[0]["lease_owner"],
+        error_type="ValueError", retry_delay=0, max_attempts=1,
+    )
+    assert _rows(db)[0][1] == "dead"
+    assert claim_pending(db, max_attempts=1) == []
+
+
+def test_init_is_repeatable_and_rejects_empty_idempotency_key(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    init_outbox(db)
+    init_outbox(db)
+    with pytest.raises(ValueError, match="must not be empty"):
+        enqueue(db, " ", {"text": "x"})
+
+
+def test_stale_lease_owner_cannot_acknowledge_reclaimed_delivery(tmp_path):
+    from unified_bot.outbox import mark_delivered
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "signal:4", {"text": "CALL"}, now=10)
+    stale = claim_pending(db, now=10, lease_seconds=5)[0]
+    current = claim_pending(db, now=15, lease_seconds=30)[0]
+
+    assert stale["id"] == current["id"]
+    assert not mark_delivered(db, stale["id"], stale["lease_owner"], now=16)
+    assert mark_delivered(db, current["id"], current["lease_owner"], now=16)
+    assert _rows(db)[0][1] == "delivered"
