@@ -496,9 +496,9 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(message, reply_markup=timeframes_reply_keyboard(pair))
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     query = update.callback_query
     await query.answer()
 
