@@ -1,4 +1,4 @@
-from signal_tracker import DB_PATH, record_signal
+from signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
 from otc_storage import load_otc_data, save_otc_data
 from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from ai_validator import analyze_market_with_gemini
@@ -810,6 +810,13 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lines.append(format_daily_risk_report(daily_risk, "Zaqora FX"))
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
+async def post_init(app) -> None:
+    start_tracker()
+
+async def post_shutdown(app) -> None:
+    shutdown_tracker()
+
+
 def main() -> None:
     if not TOKEN:
         raise SystemExit("QAWI_BOT_TOKEN is missing. Set the dedicated QAWI_BOT_TOKEN in qawi_bot/.env.")
@@ -817,7 +824,7 @@ def main() -> None:
         raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
     if not TD_KEY:
         raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
-    app = Application.builder().token(TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).build()
+    app = Application.builder().token(TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(MessageHandler(filters.Sticker.ALL, save_sticker))
