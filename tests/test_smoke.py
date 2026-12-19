@@ -182,7 +182,7 @@ def test_env_examples_are_tracked_and_secret_free():
         assert "TD_API_KEY=" in content
         assert "ADMIN_ID=" in content
         assert "AI_SHADOW_ENABLED=0" in content
-        assert all(not value.strip() or (key.strip() == "AI_SHADOW_ENABLED" and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
+        assert all(not value.strip() or (key.strip() in {"AI_SHADOW_ENABLED", "GOLD_AUTO_SCANNER_ENABLED"} and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
 
 def test_gitignore_keeps_env_templates_trackable():
     rules = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -551,6 +551,16 @@ def test_stats_use_the_same_expanded_database_path_as_tracker():
         assert "sqlite3.connect(str(DB_PATH), timeout=30)" in source
 
 
+def test_gold_auto_scanner_is_disabled_by_default():
+    env_example = (ROOT / "gold_bot" / ".env.example").read_text(encoding="utf-8")
+    assert "GOLD_AUTO_SCANNER_ENABLED=0" in env_example
+
+    source = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("GOLD_AUTO_SCANNER_ENABLED", "0")' in source
+    assert 'if not AUTO_SCANNER_ENABLED:' in source
+    assert "no background scanner task was started" in source
+
+
 def test_environment_templates_use_dedicated_bot_tokens():
     expected = {"gold_bot": "GOLD_BOT_TOKEN=", "qawi_bot": "QAWI_BOT_TOKEN="}
     for bot, token_line in expected.items():
@@ -558,7 +568,7 @@ def test_environment_templates_use_dedicated_bot_tokens():
         assert token_line in content
         assert "TD_API_KEY=" in content
         assert "ADMIN_ID=" in content
-        assert all(not value.strip() or (key.strip() == "AI_SHADOW_ENABLED" and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
+        assert all(not value.strip() or (key.strip() in {"AI_SHADOW_ENABLED", "GOLD_AUTO_SCANNER_ENABLED"} and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
 
 
 def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkeypatch):
