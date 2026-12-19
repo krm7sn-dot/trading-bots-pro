@@ -100,7 +100,7 @@ def test_sys_path_mutation_is_limited_to_test_setup():
                 if isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
                     if value.value.id == "sys" and value.attr == "path":
                         mutations.append(path.relative_to(ROOT).as_posix())
-    assert sorted(set(mutations)) == ["tests/conftest.py", "tests/test_ai_shadow.py"]
+    assert sorted(set(mutations)) == ["tests/conftest.py"]
 
 
 def test_all_six_modules_load_as_distinct_package_scoped_objects():
