@@ -127,3 +127,20 @@ def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path
     assert resume_called.is_set()
     assert not module._tracker_shutdown_event.is_set()
     module.shutdown_tracker()
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path):
+    module_name = f"closing_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    connection = sqlite3.connect(":memory:")
+    with patch.object(module, "_connect", return_value=connection):
+        with module._connection() as conn:
+            conn.execute("CREATE TABLE sample (value INTEGER)")
+            conn.execute("INSERT INTO sample VALUES (1)")
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
