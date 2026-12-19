@@ -776,13 +776,16 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     tf_aliases = {"1":"1min","1M":"1min","1MIN":"1min","5":"5min","5M":"5min","5MIN":"5min","15":"15min","15M":"15min","15MIN":"15min","30":"30min","30M":"30min","30MIN":"30min","60":"1H","1H":"1H","1HR":"1H","240":"4H","4H":"4H","4HR":"4H"}
     if upper_txt in tf_aliases:
-        if context.user_data.get("otc_close_only_mode"):
+        pair = context.user_data.get("pair", DEFAULT_PAIR)
+        close_only_mode = context.user_data.get(
+            "otc_close_only_mode", pair in OTC_MANUAL
+        )
+        if close_only_mode:
             await update.message.reply_text(
                 "بيانات OTC المحفوظة تحتوي أسعار إغلاق فقط، ولا تكفي لإصدار إشارة موثوقة. "
                 "لم يتم استخدام بيانات سوق خارجي. اختر الزوج مجدداً للعودة إلى تحليل السوق الحقيقي."
             )
             return
-        pair = context.user_data.get("pair", DEFAULT_PAIR)
         tf = tf_aliases[upper_txt]
         ai_context = {}
         direction, note = await asyncio.to_thread(
