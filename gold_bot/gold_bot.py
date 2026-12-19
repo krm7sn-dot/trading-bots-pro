@@ -329,8 +329,8 @@ def _run_gold_market_ai(mode, signal, report, context):
         return analyze_market_with_gemini(
             "XAU/USD", analysis_tf, signal, snapshot
         )
-    except Exception:
-        logging.exception("Gold shadow market analysis failed")
+    except Exception as exc:
+        logging.warning("Gold shadow market analysis unavailable (%s)", type(exc).__name__)
         return None
 
 
