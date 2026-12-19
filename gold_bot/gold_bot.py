@@ -1,7 +1,7 @@
 import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
-from gold_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
+from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
@@ -671,11 +671,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         return
-    import sqlite3
-    conn = sqlite3.connect(str(DB_PATH), timeout=30)
-    grouped = conn.execute("SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2").fetchall()
-    last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
-    conn.close()
+    grouped, last5 = fetch_stats_snapshot()
 
     summary = {}
     tot_w = tot_l = tot_tie = tot_p = tot_nd = 0
