@@ -121,4 +121,4 @@ def test_health_report_explains_invalid_risk_configuration_without_raw_details(t
 
     assert "غير صالح" in report
     assert "سبب الحظر: missing/invalid costs for XAU/USD" in report
-    assert "\\n" not in snapshot["risk_reason"]
+    assert "\n" not in snapshot["risk_reason"]
