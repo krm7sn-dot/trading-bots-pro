@@ -153,6 +153,9 @@ def test_gemini_retry_wrapper_preserves_bounded_transient_retries(monkeypatch, m
     import urllib.error
 
     module = importlib.import_module(module_name)
+    # This unit test exercises retry policy with a mocked transport only.
+    # Keep the production safety gate covered by its dedicated dry-run tests.
+    monkeypatch.setattr(module.SafetyGate, "require_ai_provider", lambda: None)
     attempts = []
 
     def request_json(provider, request, *, timeout):
