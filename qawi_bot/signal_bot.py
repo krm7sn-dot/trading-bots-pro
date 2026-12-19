@@ -1,7 +1,7 @@
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.persistence import SignalPersistenceError
-from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message
+from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini
@@ -20,6 +20,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 _BG_TASKS = set()
+_OUTBOX_TASK = None
 
 def bg(fn, *args):
     # تشغيل دالة ثقيلة بالخلفية دون تأخير إرسال الإشارة، مع الاحتفاظ بمرجع المهمة
@@ -912,17 +913,33 @@ def _unified_dry_run_enabled() -> bool:
 
 
 async def post_init(app) -> None:
+    global _OUTBOX_TASK
     if _unified_dry_run_enabled():
-        logging.info("UNIFIED_DRY_RUN enabled; Forex tracker remains stopped.")
+        logging.info("UNIFIED_DRY_RUN enabled; Forex tracker and outbox worker remain stopped.")
         return
     risk_valid, risk_reason = validate_risk_config(tuple(PAIRS))
     if not risk_valid:
         logging.error("RISK_CONFIG_INVALID: %s; directional Forex signals will be blocked until costs are configured.", risk_reason)
     start_tracker()
+    if _OUTBOX_TASK is None or _OUTBOX_TASK.done():
+        _OUTBOX_TASK = asyncio.create_task(
+            run_outbox_worker(str(DB_PATH), app.bot),
+            name="forex-telegram-outbox",
+        )
 
 async def post_shutdown(app) -> None:
-    pending = tuple(_BG_TASKS)
+    global _OUTBOX_TASK
+    outbox_task = _OUTBOX_TASK
+    _OUTBOX_TASK = None
     try:
+        if outbox_task is not None and not outbox_task.done():
+            outbox_task.cancel()
+        if outbox_task is not None:
+            try:
+                await outbox_task
+            except asyncio.CancelledError:
+                pass
+        pending = tuple(_BG_TASKS)
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
     finally:
