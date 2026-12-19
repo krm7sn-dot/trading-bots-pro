@@ -3,6 +3,7 @@ import logging
 from unified_bot.config import current_engine_environment, engine_env_get
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
@@ -156,9 +157,7 @@ def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
     })
     url = api_base + params
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    SafetyGate.require_external_access("external_http")
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    data = request_json("twelve_data", req, timeout=10)
     if "values" not in data or len(data["values"]) < 10:
         return []
     return list(reversed(data["values"]))
