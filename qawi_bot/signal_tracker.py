@@ -566,7 +566,7 @@ def record_signal(
     tf = tf if tf == "1M" else str(tf).lower()
     direction = str(direction).upper()
     if direction not in ("CALL", "PUT"):
-        return
+        return False
     # Capture decision time before any blocking provider request. Callers pass
     # the timestamp at the point the final direction is confirmed.
     decision_ts = int(signal_ts if signal_ts is not None else time.time())
@@ -578,7 +578,7 @@ def record_signal(
     entry_ts = int(time.time())
     if entry <= 0:
         logging.warning("Skipping %s: no valid entry price", symbol)
-        return
+        return False
     # Serialize duplicate detection and insertion atomically.
     expiry = _expiry_timestamp(entry_ts, tf)
     with _connection() as conn:
@@ -588,11 +588,12 @@ def record_signal(
             (bot, symbol, tf, direction, entry_ts - int(duration * 0.85)),
         ).fetchone()
         if duplicate:
-            return
+            return True
         cur = conn.execute(
             "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason,decision_ts) VALUES(?,?,?,?,?,?,?,?,?)",
             (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
         )
         row_id = cur.lastrowid
     _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
+    return True
 
