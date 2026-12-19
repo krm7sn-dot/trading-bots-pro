@@ -90,10 +90,23 @@ async def dispatch_telegram_outbox(
         messages = payload.get("messages")
         if not isinstance(messages, list) or not messages:
             raise ValueError("outbox payload has no messages")
+        if any(not isinstance(message, dict) for message in messages):
+            raise ValueError("invalid outbox message")
+        has_text_fallback = any(message.get("kind") == "text" for message in messages)
         for message in messages:
-            if not isinstance(message, dict):
-                raise ValueError("invalid outbox message")
-            await _send_message(bot, message)
+            try:
+                await _send_message(bot, message)
+            except Exception as exc:
+                # Stickers/photos are optional decoration when the same durable
+                # delivery includes its text signal. A media-only item must
+                # still fail so dispatch_pending can retry it.
+                if message.get("kind") in {"sticker", "photo"} and has_text_fallback:
+                    logging.warning(
+                        "Optional Telegram media delivery failed (%s)",
+                        type(exc).__name__,
+                    )
+                    continue
+                raise
 
     return await dispatch_pending(db_path, sender, limit=limit)
 
