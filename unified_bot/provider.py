@@ -128,9 +128,16 @@ class ProviderCoordinator:
 
     def request_json(self, provider: str, request: urllib.request.Request, *, timeout: float) -> dict:
         payload = self.request_bytes(provider, request, timeout=timeout)
-        result = json.loads(payload.decode("utf-8"))
-        if not isinstance(result, dict):
-            raise ValueError("Provider response must be a JSON object.")
+        try:
+            result = json.loads(payload.decode("utf-8"))
+            if not isinstance(result, dict):
+                raise ValueError("Provider response must be a JSON object.")
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            # Preserve the previous contract: malformed JSON is not cached.
+            state = self._state(provider)
+            with state.lock:
+                state.cache.pop(self._request_key(request), None)
+            raise
         return result
 
 DEFAULT_PROVIDER_COORDINATOR = ProviderCoordinator()
