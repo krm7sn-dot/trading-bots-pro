@@ -22,7 +22,7 @@ ALLOWED_KEYS=frozenset({
 class VaultError(ValueError): pass
 
 def _derive(passphrase: str, salt: bytes) -> bytes:
- if len(passphrase)<12: raise VaultError("Passphrase must contain at least 12 characters.")
+ if len(passphrase)<20: raise VaultError("Passphrase must contain at least 20 characters.")
  return Scrypt(salt=salt,length=32,n=2**15,r=8,p=1).derive(passphrase.encode("utf-8"))
 
 def validate(values: Mapping[str,str]) -> dict[str,str]:
