@@ -515,6 +515,9 @@ async def auto_scanner_loop(app):
                 if sig_5m not in ("CALL", "PUT"):
                     continue
                 bg(record_signal, "Zaqora Gold", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
+                if not BROADCAST_ENABLED:
+                    logging.info("Gold signal detected; broadcast is disabled by configuration.")
+                    continue
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
