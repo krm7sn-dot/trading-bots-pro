@@ -13,6 +13,8 @@ def build_health_snapshot(
     *,
     mode: str,
     worker_status: str,
+    risk_status: str = "unknown",
+    risk_reason: str = "",
     now: int | None = None,
 ) -> dict[str, Any]:
     """Return only aggregate health data; never include IDs, payloads, or errors."""
@@ -27,6 +29,8 @@ def build_health_snapshot(
         "dead": 0,
         "oldest_queued_age_seconds": None,
         "worker": worker_status if worker_status in {"running", "stopped", "not_started", "unknown"} else "unknown",
+        "risk_config": risk_status if risk_status in {"valid", "invalid", "unknown"} else "unknown",
+        "risk_reason": " ".join(str(risk_reason).split())[:180] if risk_status == "invalid" else "",
     }
     try:
         path = Path(db_path).expanduser()
@@ -73,8 +77,11 @@ def format_health_report(name: str, snapshot: dict[str, Any]) -> str:
         "live": "تشغيل",
         "dry_run": "تجريبي",
         "unknown": "غير معروف",
+        "valid": "صالح",
+        "invalid": "غير صالح — الإشارات الاتجاهية محظورة",
     }
     age = snapshot.get("oldest_queued_age_seconds")
+    risk_reason = snapshot.get("risk_reason") or ""
     age_text = "لا توجد رسائل معلقة" if age is None else f"{int(age)} ثانية"
     return "\n".join([
         f"🩺 حالة {name}",
@@ -89,4 +96,6 @@ def format_health_report(name: str, snapshot: dict[str, Any]) -> str:
         ),
         f"عمر أقدم رسالة معلقة: {age_text}",
         f"عامل الاستعادة: {labels.get(snapshot.get('worker'), labels['unknown'])}",
+        f"إعدادات المخاطر: {labels.get(snapshot.get('risk_config'), labels['unknown'])}",
+        *([f"سبب الحظر: {risk_reason}"] if risk_reason else []),
     ])
