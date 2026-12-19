@@ -1,4 +1,4 @@
-import importlib.util
+import importlib
 import json
 from pathlib import Path
 
@@ -7,19 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_validator(bot, name):
-    import sys
-
-    bot_dir = str(ROOT / bot)
-    if bot_dir in sys.path:
-        sys.path.remove(bot_dir)
-    sys.path.insert(0, bot_dir)
-
-    path = ROOT / bot / "ai_validator.py"
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
+    # Import through the package so internal sibling imports resolve exactly
+    # as they do in the unified application.
+    return importlib.import_module(f"{bot}.ai_validator")
 
 class FakeResponse:
     def __init__(self, payload):
