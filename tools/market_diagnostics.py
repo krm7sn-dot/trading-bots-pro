@@ -6,6 +6,7 @@ import datetime as dt
 import email.utils
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -63,7 +64,7 @@ def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> l
         "interval": interval,
         "outputsize": 80,
         "apikey": api_key,
-        "timezone": "UTC",
+        "timezone": "Asia/Baghdad",
     })
     raw = _read_url("https://api.twelvedata.com/time_series?" + query, opener=opener)
     try:
@@ -85,10 +86,12 @@ def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> l
             stamp = dt.datetime.fromisoformat(str(candle["datetime"]).replace("Z", "+00:00"))
         except (TypeError, ValueError, OverflowError) as exc:
             raise DiagnosticError("Twelve Data candle data contains invalid values.") from exc
-        if not all(__import__("math").isfinite(value) for value in numbers):
+        if not all(math.isfinite(value) for value in numbers):
             raise DiagnosticError("Twelve Data candle data contains non-finite prices.")
         if stamp.tzinfo is None:
-            raise DiagnosticError("Twelve Data candle timestamps must include a timezone.")
+            # Twelve Data returns wall-clock strings in the requested Baghdad timezone.
+            stamp = stamp.replace(tzinfo=dt.timezone(dt.timedelta(hours=3)))
+        candle["datetime"] = stamp.isoformat()
     return candles
 
 
