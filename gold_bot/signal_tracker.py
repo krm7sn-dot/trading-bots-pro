@@ -24,7 +24,13 @@ _PROJECT_DIR = Path(__file__).resolve().parent
 _ENGINE_ENV = current_engine_environment("gold")
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
 _DB_ENV = "GOLD_SIGNAL_DB_PATH"
-_configured_db = engine_env_get(_DB_ENV, "", _ENGINE_ENV)
+if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+    _configured_db = engine_env_get(_DB_ENV, "", _ENGINE_ENV)
+else:
+    _configured_db = (
+        engine_env_get(_DB_ENV, "", _ENGINE_ENV)
+        or engine_env_get("SIGNAL_DB_PATH", "", _ENGINE_ENV)
+    )
 DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser().resolve()
 
 # Keep these aliases compatible with the timeframe names used by both bots.
