@@ -19,9 +19,12 @@ _ENGINE_ENV = current_engine_environment()
 
 def _engine_setting(name: str, default: str = "") -> str:
     """Read this engine's immutable settings snapshot."""
-    return engine_env_get(f"{_ENGINE_PREFIX}_{name}", default, _ENGINE_ENV) or (
-        engine_env_get(name, default, _ENGINE_ENV) if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1" else default
-    )
+    key = f"{_ENGINE_PREFIX}_{name}"
+    if key in _ENGINE_ENV:
+        return str(_ENGINE_ENV[key])
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+        return default
+    return engine_env_get(name, default, _ENGINE_ENV)
 
 
 def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
