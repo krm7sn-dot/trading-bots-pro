@@ -9,15 +9,11 @@ from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
-    Application,
-    CallbackQueryHandler,
-    CommandHandler,
-    ContextTypes,
-    MessageHandler,
-    filters,
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    MessageHandler, filters,
 )
-
 from unified_bot.config import load_config, load_root_environment
+from unified_bot.safety_gate import SafetyGate
 
 
 def _is_admin(update: Update, admin_id: int) -> bool:
@@ -26,8 +22,6 @@ def _is_admin(update: Update, admin_id: int) -> bool:
 
 
 def _load_engines() -> SimpleNamespace:
-    # Import only after unified-mode environment selection, so each engine
-    # resolves its own database, risk and AI settings before module constants load.
     gold = importlib.import_module("gold_bot.gold_bot")
     forex = importlib.import_module("qawi_bot.signal_bot")
     return SimpleNamespace(gold=gold, forex=forex)
@@ -52,27 +46,18 @@ async def unified_start(update: Update, context: ContextTypes.DEFAULT_TYPE, admi
     )
 
 
-async def route_callback(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    engines: Any,
-    admin_id: int,
-) -> None:
+async def route_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, engines: Any, admin_id: int) -> None:
     query = update.callback_query
     if query is None:
         return
     if not _is_admin(update, admin_id):
         await query.answer("غير مصرح.")
         return
-
     data = str(query.data or "")
     if data == "engine:gold":
         context.user_data["active_engine"] = "gold"
         await query.answer()
-        await query.message.reply_text(
-            "🥇 اختر إطار الذهب:",
-            reply_markup=engines.gold.gold_reply_keyboard(),
-        )
+        await query.message.reply_text("🥇 اختر إطار الذهب:", reply_markup=engines.gold.gold_reply_keyboard())
         return
     if data == "engine:forex":
         context.user_data["active_engine"] = "forex"
@@ -83,29 +68,20 @@ async def route_callback(
             reply_markup=engines.forex.timeframes_reply_keyboard(pair),
         )
         return
-
     if data.startswith("gold_") or data == "toggle_radar":
         context.user_data["active_engine"] = "gold"
         await engines.gold.on_button(update, context)
         return
-
     if data.startswith(("menu:", "pair:", "sig:")):
         context.user_data["active_engine"] = "forex"
         await engines.forex.on_button(update, context)
         return
-
     await query.answer("طلب غير معروف.")
 
 
-async def route_message(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    engines: Any,
-    admin_id: int,
-) -> None:
+async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE, engines: Any, admin_id: int) -> None:
     if not _is_admin(update, admin_id) or update.message is None:
         return
-
     active = context.user_data.get("active_engine")
     if active == "gold":
         await engines.gold.save_custom_media(update, context)
@@ -119,20 +95,12 @@ async def route_message(
         elif message.text:
             await engines.forex.receive_otc_closes(update, context)
         return
-
     await update.message.reply_text(
-        "اختر Gold أو Forex أولاً من /start.",
-        reply_markup=_home_keyboard(),
+        "اختر Gold أو Forex أولاً من /start.", reply_markup=_home_keyboard(),
     )
 
 
-async def _route_stats(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    engines: Any,
-    admin_id: int,
-    selected: str | None = None,
-) -> None:
+async def _route_stats(update: Update, context: ContextTypes.DEFAULT_TYPE, engines: Any, admin_id: int, selected: str | None = None) -> None:
     if not _is_admin(update, admin_id):
         return
     active = selected or context.user_data.get("active_engine")
@@ -145,18 +113,19 @@ async def _route_stats(
 
 
 async def _start_engines(app: Application, engines: Any) -> None:
-    started = []
+    # Track the attempted engine before awaiting post_init: it may allocate
+    # resources before raising. Roll back every attempt in reverse order.
+    attempted = []
     try:
-        await engines.gold.post_init(app)
-        started.append(engines.gold)
-        await engines.forex.post_init(app)
-        started.append(engines.forex)
-    except Exception:
-        for engine in reversed(started):
+        for engine in (engines.gold, engines.forex):
+            attempted.append(engine)
+            await engine.post_init(app)
+    except BaseException:
+        for engine in reversed(attempted):
             try:
                 await engine.post_shutdown(app)
-            except Exception:
-                logging.exception("Unified engine rollback failed")
+            except Exception as exc:
+                logging.error("Unified engine rollback failed (%s)", type(exc).__name__)
         raise
 
 
@@ -171,28 +140,19 @@ async def _stop_engines(app: Application, engines: Any) -> None:
         logging.error("Unified engine shutdown had %s error(s)", len(errors))
 
 
-def build_application(
-    token: str | None = None,
-    admin_id: int | None = None,
-    engines: Any | None = None,
-) -> Application:
+def build_application(token: str | None = None, admin_id: int | None = None, engines: Any | None = None) -> Application:
     """Build one application without starting polling or making network calls."""
     load_root_environment()
     os.environ["ZAQORA_UNIFIED_MODE"] = "1"
-
     if token is None or admin_id is None:
         config = load_config()
         token = token or config.token
         admin_id = config.admin_id if admin_id is None else admin_id
     if not token or admin_id is None or int(admin_id) <= 0:
         raise ValueError("A bot token and positive admin ID are required.")
-
-    # Existing engine handlers retain their own authorization guards. Propagate
-    # the unified admin identity before importing either module so both guards
-    # enforce exactly the same principal as the shared router.
     admin_id = int(admin_id)
     os.environ["ADMIN_ID"] = str(admin_id)
-
+    gate = SafetyGate.from_environment()
     if engines is None:
         if not os.environ.get("TD_API_KEY", "").strip():
             raise ValueError("TD_API_KEY is required to load the trading engines.")
@@ -205,45 +165,49 @@ def build_application(
         await _stop_engines(app, engines)
 
     async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await unified_start(update, context, int(admin_id))
+        await unified_start(update, context, admin_id)
 
     async def gold_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        if not _is_admin(update, int(admin_id)):
+        if not _is_admin(update, admin_id):
             return
         context.user_data["active_engine"] = "gold"
         await engines.gold.start(update, context)
 
     async def forex_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        if not _is_admin(update, int(admin_id)):
+        if not _is_admin(update, admin_id):
             return
         context.user_data["active_engine"] = "forex"
         await engines.forex.start(update, context)
 
     async def stats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await _route_stats(update, context, engines, int(admin_id))
+        await _route_stats(update, context, engines, admin_id)
 
     async def gold_stats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await _route_stats(update, context, engines, int(admin_id), "gold")
+        await _route_stats(update, context, engines, admin_id, "gold")
 
     async def forex_stats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await _route_stats(update, context, engines, int(admin_id), "forex")
+        await _route_stats(update, context, engines, admin_id, "forex")
 
     async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await route_callback(update, context, engines, int(admin_id))
+        data = str(getattr(update.callback_query, "data", "") or "")
+        # Navigation is safe; network-backed analysis and broadcasting require opt in.
+        sensitive = data.startswith(("gold_", "sig:")) or data in {"toggle_radar", "gold_news"}
+        if sensitive and not gate.can_invoke_api(getattr(update.effective_user, "id", None)):
+            await update.callback_query.answer("تم تعطيل الطلبات الخارجية وفق إعدادات الأمان.")
+            return
+        await route_callback(update, context, engines, admin_id)
 
     async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await route_message(update, context, engines, int(admin_id))
+        # Text and image handlers may request market data. Deny them by default;
+        # sticker storage also waits for explicit opt-in in unified mode.
+        active = context.user_data.get("active_engine")
+        if active in ("gold", "forex") and not gate.can_invoke_api(getattr(update.effective_user, "id", None)):
+            return
+        await route_message(update, context, engines, admin_id)
 
-    app = (
-        Application.builder()
-        .token(token)
-        .connect_timeout(30)
-        .read_timeout(30)
-        .write_timeout(30)
-        .post_init(post_init)
-        .post_shutdown(post_shutdown)
-        .build()
-    )
+    app = (Application.builder().token(token)
+           .connect_timeout(30).read_timeout(30).write_timeout(30)
+           .post_init(post_init).post_shutdown(post_shutdown).build())
     app.add_handler(CommandHandler("start", start_handler))
     app.add_handler(CommandHandler("gold", gold_handler))
     app.add_handler(CommandHandler("forex", forex_handler))
