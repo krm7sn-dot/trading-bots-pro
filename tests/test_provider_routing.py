@@ -80,3 +80,69 @@ def test_forex_primary_candles_use_shared_provider_coordinator(monkeypatch):
     assert len(calls) == 1
     assert calls[0][0:2] == ("twelve_data", 8)
     assert "symbol=EUR%2FUSD" in calls[0][2]
+
+
+def test_gold_economic_calendar_uses_shared_provider_boundary(monkeypatch):
+    module = importlib.import_module("gold_bot.news_filter")
+    calls = []
+    monkeypatch.setattr(
+        module, "_CALENDAR_CACHE",
+        {"ts": 0.0, "events": [], "available": False},
+    )
+    monkeypatch.setattr(
+        module, "request_json_data",
+        lambda provider, request, *, timeout: (
+            calls.append((provider, timeout, request.full_url))
+            or [{
+                "country": "USD",
+                "impact": "High",
+                "title": "US CPI",
+                "date": "2026-12-20T12:00:00Z",
+            }]
+        ),
+    )
+    events = module.fetch_usd_calendar(force_fresh=True)
+    assert len(events) == 1
+    assert calls[0][0:2] == ("economic_calendar", 8)
+
+
+def test_forex_economic_calendar_uses_shared_provider_boundary(monkeypatch, tmp_path):
+    module = importlib.import_module("qawi_bot.forex_news")
+    calls = []
+    monkeypatch.setattr(
+        module, "_MEM",
+        {"ts": 0.0, "events": None, "available": False, "retry_ts": 0.0},
+    )
+    monkeypatch.setattr(module, "CACHE_FILE", str(tmp_path / "calendar.json"))
+    monkeypatch.setattr(
+        module, "request_json_data",
+        lambda provider, request, *, timeout: (
+            calls.append((provider, timeout, request.full_url))
+            or [{
+                "country": "EUR",
+                "impact": "High",
+                "title": "ECB Rate Decision",
+                "date": "2026-12-20T12:00:00Z",
+            }]
+        ),
+    )
+    events = module.fetch_forex_calendar(force_fresh=True)
+    assert len(events) == 1
+    assert calls[0][0:2] == ("economic_calendar", 8)
+
+
+def test_gold_and_forex_news_radar_use_shared_byte_boundary(monkeypatch):
+    xml = b"<rss><channel></channel></rss>"
+    for module_name in ("gold_bot.news_radar", "qawi_bot.news_radar"):
+        module = importlib.import_module(module_name)
+        calls = []
+        monkeypatch.setattr(module, "_CACHE", {"ts": 0.0, "headlines": []})
+        monkeypatch.setattr(module, "FEEDS", ["https://news.invalid/rss"])
+        monkeypatch.setattr(
+            module, "request_bytes",
+            lambda provider, request, *, timeout: (
+                calls.append((provider, timeout, request.full_url)) or xml
+            ),
+        )
+        assert module.get_live_market_news() == "لا توجد أخبار عاجلة استثنائية حالياً."
+        assert calls[0][0:2] == ("market_news", 5)

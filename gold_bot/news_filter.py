@@ -1,7 +1,6 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
-from unified_bot.safety import SafetyGate
-from unified_bot.provider import request_json
+from unified_bot.provider import request_bytes, request_json, request_json_data
 from unified_bot.config import current_engine_environment, engine_env_get
 
 _ENGINE_ENV = current_engine_environment("gold")
@@ -168,9 +167,7 @@ def fetch_usd_calendar(force_fresh: bool = False) -> list[dict]:
     url = "https://nfs.faireconomy." + "media/ff_calendar_thisweek.json"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        SafetyGate.require_external_access("external_http")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = request_json_data("economic_calendar", req, timeout=8)
         if not isinstance(data, list):
             raise ValueError("invalid calendar response")
 
@@ -208,9 +205,7 @@ def get_hidden_market_sentiment() -> str:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-            SafetyGate.require_external_access("external_http")
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                root = ET.fromstring(resp.read())
+            root = ET.fromstring(request_bytes("market_news", req, timeout=5))
             for item in root.findall(".//item")[:8]:
                 t_el = item.find("title")
                 if t_el is not None and t_el.text:
@@ -448,12 +443,10 @@ def _tr_en_to_ar(text: str) -> str:
         q = urllib.parse.quote(text[:450])
         u = "https://" + "api" + "." + "mymemory" + "." + "translated" + "." + "net/get?q=" + q + "&langpair=en|ar"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        SafetyGate.require_external_access("external_http")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            tr = data.get("responseData", {}).get("translatedText", "")
-            if tr and tr.lower() != text.lower():
-                return tr
+        data = request_json_data("news_translation", req, timeout=8)
+        tr = data.get("responseData", {}).get("translatedText", "")
+        if tr and tr.lower() != text.lower():
+            return tr
     except Exception as e:
         print("TR_ERR:", e)
     return text
@@ -493,9 +486,7 @@ def get_breaking_gold_news() -> list:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-            SafetyGate.require_external_access("external_http")
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                xml_bytes = resp.read()
+            xml_bytes = request_bytes("market_news", req, timeout=8)
             root = ET.fromstring(xml_bytes)
             items = root.findall(".//item")[:6]
             for it in items:
@@ -546,13 +537,11 @@ def _get_live_xau_price() -> str:
     try:
         u = "https://" + "query1" + "." + "finance" + "." + "yahoo" + "." + "com/v8/finance/chart/GC=F?interval=1m&range=1d"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        SafetyGate.require_external_access("external_http")
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            meta = data["chart"]["result"][0]["meta"]
-            price = meta.get("regularMarketPrice")
-            if price:
-                return f"{float(price):.2f}$"
+        data = request_json_data("gold_quote", req, timeout=5)
+        meta = data["chart"]["result"][0]["meta"]
+        price = meta.get("regularMarketPrice")
+        if price:
+            return f"{float(price):.2f}$"
     except Exception:
         pass
     return ""

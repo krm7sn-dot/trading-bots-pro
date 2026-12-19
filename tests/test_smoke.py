@@ -1439,25 +1439,21 @@ def test_calendars_reject_only_invalid_rows(tmp_path, monkeypatch):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import json
 
-    class Response:
-        def __enter__(self):
-            return self
+    invalid_rows = [
+        None, {}, {"country": "USD", "impact": "High", "date": "bad", "title": "CPI"}
+    ]
 
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return json.dumps([
-                None, {}, {"country": "USD", "impact": "High", "date": "bad", "title": "CPI"}
-            ]).encode()
+    def invalid_calendar(provider, request, *, timeout):
+        return invalid_rows
 
     forex = load("fx_invalid_calendar_rows", ROOT / "qawi_bot" / "forex_news.py")
     monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "absent.json"))
-    monkeypatch.setattr(forex.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(forex, "request_json_data", invalid_calendar)
     assert forex.is_pair_in_news_danger("EUR/USD") is True
     assert forex._MEM["available"] is False
 
     gold = load("gold_invalid_calendar_rows", ROOT / "gold_bot" / "news_filter.py")
+    monkeypatch.setattr(gold, "request_json_data", invalid_calendar)
     status = gold.check_gold_news_status(20)
     assert status["available"] is False
     assert status["danger"] is True
@@ -1544,20 +1540,15 @@ def test_calendars_reject_mixed_rows_and_accept_valid_unmatched(tmp_path, monkey
     invalid = {"country": "USD", "impact": "High", "title": "CPI", "date": "bad"}
     payload = [valid]
 
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return json.dumps(payload).encode()
+    def fake_calendar(provider, request, *, timeout):
+        # Return an isolated snapshot through the same boundary production uses.
+        return json.loads(json.dumps(payload))
 
     gold = load("gold_mixed_calendar", ROOT / "gold_bot" / "news_filter.py")
     forex = load("fx_mixed_calendar", ROOT / "qawi_bot" / "forex_news.py")
     monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "calendar.json"))
-    monkeypatch.setattr(gold.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(gold, "request_json_data", fake_calendar)
+    monkeypatch.setattr(forex, "request_json_data", fake_calendar)
     assert gold.fetch_usd_calendar(force_fresh=True) == []
     assert gold._CALENDAR_CACHE["available"] is True
     assert forex.fetch_forex_calendar(force_fresh=True) == []

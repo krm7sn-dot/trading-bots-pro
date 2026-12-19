@@ -178,17 +178,22 @@ def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch)
             return b"not-json"
 
     coordinator = ProviderCoordinator(
-        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=10,
     )
-    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _InvalidResponse({}))
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(True) or _InvalidResponse({})),
+    )
     with pytest.raises(json.JSONDecodeError):
         coordinator.request_json("gemini", _request(), timeout=1)
 
     monkeypatch.setattr(
         urllib.request, "urlopen",
-        lambda request, timeout: _Response({"recovered": True}),
+        lambda request, timeout: (calls.append(True) or _Response({"recovered": True})),
     )
     assert coordinator.request_json("gemini", _request(), timeout=1) == {"recovered": True}
+    assert len(calls) == 2
 
 
 def test_provider_coordinator_cleans_inflight_after_base_exception(monkeypatch):
@@ -209,3 +214,56 @@ def test_provider_coordinator_cleans_inflight_after_base_exception(monkeypatch):
 
     assert coordinator.request_json("gemini", _request(), timeout=1) == {"recovered": True}
     assert len(calls) == 2
+
+
+def test_provider_coordinator_deduplicates_raw_byte_responses(monkeypatch):
+    calls = []
+    body = b"<rss><channel><title>market</title></channel></rss>"
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _BytesResponse(body)),
+    )
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    first = coordinator.request_bytes("market_news", _request(), timeout=1)
+    second = coordinator.request_bytes("market_news", _request(), timeout=1)
+    assert first == second == body
+    assert len(calls) == 1
+
+
+class _BytesResponse(_Response):
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return self.payload
+
+
+def test_public_external_provider_boundary_accepts_json_arrays_and_bytes(monkeypatch):
+    from unified_bot import provider as provider_module
+
+    calls = []
+    monkeypatch.setattr(
+        provider_module.SafetyGate, "require_external_access",
+        lambda scope: calls.append(("gate", scope)),
+    )
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: _BytesResponse(b'[{"country":"USD"}]'),
+    )
+    request = _request()
+    assert provider_module.request_json_data("forex_calendar", request, timeout=1) == [{"country": "USD"}]
+    assert provider_module.request_bytes("market_news", request, timeout=1) == b'[{"country":"USD"}]'
+    assert calls == [("gate", "external_http"), ("gate", "external_http")]
+
+
+def test_public_external_provider_boundary_rejects_unknown_provider(monkeypatch):
+    from unified_bot import provider as provider_module
+
+    calls = []
+    monkeypatch.setattr(
+        provider_module.SafetyGate, "require_external_access",
+        lambda scope: calls.append(scope),
+    )
+    with pytest.raises(ValueError):
+        provider_module.request_bytes("unknown", _request(), timeout=1)
+    assert calls == []
