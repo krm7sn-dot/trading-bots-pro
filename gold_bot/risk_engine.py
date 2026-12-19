@@ -78,21 +78,36 @@ def calculate_daily_risk(
     costs: dict,
     max_drawdown_pct: float = 2.0,
 ) -> dict:
-    """Calculate equal-notional signal-proxy equity, net of configured costs."""
+    """Calculate equal-notional signal-proxy equity, failing closed on bad rows."""
     equity = peak = 1.0
     max_drawdown = 0.0
     gross_total = spread_total = commission_total = net_total = 0.0
     unpriced = set()
     processed = 0
+    rejected_rows = 0
 
-    for symbol, direction, entry, exit_price, result in rows:
+    for row in rows:
+        try:
+            symbol, direction, entry, exit_price, result = row
+        except (TypeError, ValueError):
+            rejected_rows += 1
+            continue
         try:
             entry = float(entry)
             exit_price = float(exit_price)
         except (TypeError, ValueError, OverflowError):
+            rejected_rows += 1
             continue
-        if not math.isfinite(entry) or not math.isfinite(exit_price) or entry <= 0 or exit_price <= 0 or direction not in ("CALL", "PUT"):
+        if (
+            not math.isfinite(entry)
+            or not math.isfinite(exit_price)
+            or entry <= 0
+            or exit_price <= 0
+            or direction not in ("CALL", "PUT")
+        ):
+            rejected_rows += 1
             continue
+
         cfg = costs.get(symbol) if isinstance(costs, dict) else None
         if not isinstance(cfg, dict):
             unpriced.add(str(symbol))
@@ -100,10 +115,15 @@ def calculate_daily_risk(
         try:
             spread_price = float(cfg["spread_price"])
             commission_bps = float(cfg["commission_bps_round_turn"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             unpriced.add(str(symbol))
             continue
-        if not math.isfinite(spread_price) or not math.isfinite(commission_bps) or spread_price < 0 or commission_bps < 0:
+        if (
+            not math.isfinite(spread_price)
+            or not math.isfinite(commission_bps)
+            or spread_price < 0
+            or commission_bps < 0
+        ):
             unpriced.add(str(symbol))
             continue
 
@@ -121,18 +141,22 @@ def calculate_daily_risk(
         max_drawdown = min(max_drawdown, drawdown)
         processed += 1
 
-    costs_complete = not unpriced
+    costs_complete = not unpriced and rejected_rows == 0
     allowed = costs_complete and max_drawdown > -abs(float(max_drawdown_pct))
-    if not costs_complete:
-        reason = "Missing/invalid cost configuration for: " + ", ".join(sorted(unpriced))
-    elif not allowed:
-        reason = f"Daily signal-proxy drawdown limit reached ({max_drawdown:.3f}%)."
-    else:
-        reason = "Daily risk limits OK."
+    reasons = []
+    if unpriced:
+        reasons.append("Missing/invalid cost configuration for: " + ", ".join(sorted(unpriced)))
+    if rejected_rows:
+        reasons.append(f"Rejected invalid risk row(s): {rejected_rows}.")
+    if costs_complete and not allowed:
+        reasons.append(f"Daily signal-proxy drawdown limit reached ({max_drawdown:.3f}%).")
+    if not reasons:
+        reasons.append("Daily risk limits OK.")
     return {
         "allowed": allowed,
-        "reason": reason,
+        "reason": " ".join(reasons),
         "trades": processed,
+        "rejected_rows": rejected_rows,
         "gross_return_pct": gross_total,
         "spread_cost_pct": spread_total,
         "commission_cost_pct": commission_total,
@@ -142,7 +166,6 @@ def calculate_daily_risk(
         "unpriced_symbols": sorted(unpriced),
         "max_daily_drawdown_pct": abs(float(max_drawdown_pct)),
     }
-
 
 def evaluate_daily_risk(
     db_path: str | Path,
