@@ -178,9 +178,13 @@ def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch)
             return b"not-json"
 
     coordinator = ProviderCoordinator(
-        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=10,
     )
-    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _InvalidResponse({}))
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(True) or _InvalidResponse({})),
+    )
     with pytest.raises(json.JSONDecodeError):
         coordinator.request_json("gemini", _request(), timeout=1)
 
