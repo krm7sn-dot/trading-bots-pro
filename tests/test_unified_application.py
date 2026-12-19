@@ -444,6 +444,8 @@ def test_unified_config_parses_dry_run_strictly():
     assert load_config({**base, "UNIFIED_DRY_RUN": "false"}).dry_run is False
     with pytest.raises(ValueError, match="UNIFIED_DRY_RUN"):
         load_config({**base, "UNIFIED_DRY_RUN": "sometimes"})
+    with pytest.raises(ValueError, match="UNIFIED_DRY_RUN"):
+        load_config({**base, "UNIFIED_DRY_RUN": ""})
 
 
 def test_unified_dry_run_skips_engine_lifecycle(monkeypatch):
