@@ -56,13 +56,15 @@ def load_engine_config(name: str, base: Mapping[str, str]) -> EngineConfig:
     _read_env_file(project / ".env", values)
     if name == "gold":
         _read_env_file(Path.home() / "gold_bot" / ".gold_env", values)
+    values["ZAQORA_UNIFIED_MODE"] = "1"
+    values["ZAQORA_ENGINE_NAME"] = name
     return EngineConfig(name=name, values=MappingProxyType(values))
 
 
 def current_engine_environment() -> Mapping[str, str]:
     """Capture the scoped engine snapshot, or a standalone process snapshot."""
     active = _ACTIVE_ENGINE_ENV.get()
-    return active if active is not None else MappingProxyType(dict(os.environ))
+    return active if active is not None else os.environ
 
 
 @contextmanager
