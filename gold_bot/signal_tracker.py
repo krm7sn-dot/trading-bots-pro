@@ -511,7 +511,7 @@ def start_tracker():
         with _scheduler_condition:
             # A nonblocking shutdown may have returned while old workers are
             # still unwinding. Keep the stop event set until every future ends.
-            while _scheduler_inflight:
+            while _tracker_shutdown_event.is_set() and _scheduler_inflight:
                 _scheduler_condition.wait()
             _tracker_shutdown_event.clear()
         try:
