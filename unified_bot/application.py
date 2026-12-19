@@ -17,7 +17,10 @@ from telegram.ext import (
     filters,
 )
 
-from unified_bot.config import load_config, load_root_environment, parse_bool
+from unified_bot.config import (
+    load_config, load_root_environment, load_engine_config,
+    engine_environment_scope, parse_bool,
+)
 from unified_bot.safety import SafetyGate
 
 
@@ -26,11 +29,13 @@ def _is_admin(update: Update, admin_id: int) -> bool:
     return bool(user and user.id == admin_id)
 
 
-def _load_engines() -> SimpleNamespace:
-    # Import only after unified-mode environment selection, so each engine
-    # resolves its own database, risk and AI settings before module constants load.
-    gold = importlib.import_module("gold_bot.gold_bot")
-    forex = importlib.import_module("qawi_bot.signal_bot")
+def _load_engines(gold_config, forex_config) -> SimpleNamespace:
+    # Each engine is imported under its own immutable settings snapshot. No
+    # process-wide environment variables are changed to select engine config.
+    with engine_environment_scope(gold_config):
+        gold = importlib.import_module("gold_bot.gold_bot")
+    with engine_environment_scope(forex_config):
+        forex = importlib.import_module("qawi_bot.signal_bot")
     return SimpleNamespace(gold=gold, forex=forex)
 
 
@@ -212,11 +217,11 @@ def build_application(
     engines: Any | None = None,
 ) -> Application:
     """Build one application without starting polling or making network calls."""
-    load_root_environment()
-    os.environ["ZAQORA_UNIFIED_MODE"] = "1"
+    root_environment = load_root_environment()
+    SafetyGate.configure_environment(root_environment)
 
     if token is None or admin_id is None:
-        config = load_config()
+        config = load_config(root_environment)
         token = token or config.token
         admin_id = config.admin_id if admin_id is None else admin_id
     if not token or admin_id is None or int(admin_id) <= 0:
@@ -226,14 +231,16 @@ def build_application(
     # the unified admin identity before importing either module so both guards
     # enforce exactly the same principal as the shared router.
     admin_id = int(admin_id)
-    os.environ["ADMIN_ID"] = str(admin_id)
-
-    dry_run = SafetyGate.dry_run_enabled()
+    root_environment["ADMIN_ID"] = str(admin_id)
+    dry_run = SafetyGate.dry_run_enabled(root_environment)
 
     if engines is None:
-        if not os.environ.get("TD_API_KEY", "").strip():
+        if not root_environment.get("TD_API_KEY", "").strip():
             raise ValueError("TD_API_KEY is required to load the trading engines.")
-        engines = _load_engines()
+        engines = _load_engines(
+            load_engine_config("gold", root_environment),
+            load_engine_config("forex", root_environment),
+        )
 
     _validate_engine_database_paths(engines)
 
@@ -308,7 +315,7 @@ def main() -> None:
         format="%(asctime)s [ZAQORA] %(levelname)s %(name)s: %(message)s",
     )
     app = build_application()
-    if parse_bool(os.environ.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
+    if parse_bool(load_root_environment().get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
         print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
         return
     print("Zaqora Trading unified Telegram application is ready.")
