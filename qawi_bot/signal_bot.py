@@ -568,7 +568,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
             except Exception as exc:
                 logging.warning("Signal media send failed (%s)", type(exc).__name__)
-        await query.message.reply_text(f"{direction} — {pair} ({timeframe})\\n{note}")
+        await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
         await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
 
     if direction in ("CALL", "PUT"):
@@ -679,10 +679,10 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     async def deliver_best_pair_signal():
         await update.message.reply_text(
-            f"الأزواج الحقيقية المقروءة: {summary}\\n"
+            f"الأزواج الحقيقية المقروءة: {summary}\n"
             f"الاختيار الأعلى عائداً: {best_pair}"
             + (f" ({best_payout}%)" if best_payout else "")
-            + f"\\n\\n1min 🟢 {best_pair}"
+            + f"\n\n1min 🟢 {best_pair}"
         )
         sticker_id = stickers.get(direction, "")
         if direction in ("CALL", "PUT", "WAIT") and sticker_id:
@@ -690,7 +690,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
             except Exception as exc:
                 logging.warning("Signal media send failed (%s)", type(exc).__name__)
-        await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\\n{note}")
+        await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
         await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
 
     if direction in ("CALL", "PUT"):
@@ -763,7 +763,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
                 except Exception as exc:
                     logging.warning("Signal media send failed (%s)", type(exc).__name__)
-            await update.message.reply_text(f"{direction} — {pair} ({tf})\\n{note}", reply_markup=kb)
+            await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
 
         if direction in ("CALL", "PUT"):
             try:
@@ -777,8 +777,6 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
             return
         await deliver_otc_signal()
         return
-
-    pair = context.user_data.get("pair", DEFAULT_PAIR)        return
 
     pair = context.user_data.get("pair", DEFAULT_PAIR)
 
