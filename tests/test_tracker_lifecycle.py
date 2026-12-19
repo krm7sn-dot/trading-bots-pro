@@ -144,3 +144,19 @@ def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tmp_path, monkeypatch):
+    module_name = f"database_init_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    database = tmp_path / tracker_path.parent.name / "nested" / "signals.sqlite3"
+    monkeypatch.setattr(module, "DB_PATH", database)
+    module.init_db()
+    assert database.is_file()
+    # Windows refuses to unlink an open SQLite file; success confirms init_db closed it.
+    database.unlink()
+    assert not database.exists()
