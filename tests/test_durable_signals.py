@@ -70,3 +70,18 @@ def test_delivery_failure_does_not_rewrite_successful_persistence():
         asyncio.run(persist_before_delivery(record, deliver))
 
     assert events == ["committed", "delivery-attempted"]
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "minimum_call_sites"),
+    [
+        ("gold_bot/gold_bot.py", 3),
+        ("qawi_bot/signal_bot.py", 3),
+    ],
+)
+def test_directional_signal_handlers_use_persistence_gate(relative_path, minimum_call_sites):
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / relative_path).read_text(encoding="utf-8")
+    assert "from unified_bot.persistence import SignalPersistenceError, persist_before_delivery" in source
+    assert source.count("await persist_before_delivery(") >= minimum_call_sites
