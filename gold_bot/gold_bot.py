@@ -156,6 +156,7 @@ def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
     })
     url = api_base + params
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if "values" not in data or len(data["values"]) < 10:
