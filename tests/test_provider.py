@@ -107,3 +107,18 @@ def test_public_provider_boundary_blocks_network_in_dry_run(monkeypatch, provide
     with pytest.raises(SafetyGateBlocked):
         provider_module.request_json(provider, _request(), timeout=1)
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("module_name", "prefix"),
+    [("gold_bot.ai_validator", "GOLD"), ("qawi_bot.ai_validator", "QAWI")],
+)
+@pytest.mark.parametrize(("specific", "expected"), [("0", "0"), ("1", "1")])
+def test_ai_shadow_engine_setting_matrix(monkeypatch, module_name, prefix, specific, expected):
+    import importlib
+
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
+    monkeypatch.setenv("AI_SHADOW_ENABLED", "1" if specific == "0" else "0")
+    monkeypatch.setenv(f"{prefix}_AI_SHADOW_ENABLED", specific)
+    module = importlib.import_module(module_name)
+    assert module._engine_setting("AI_SHADOW_ENABLED", "0") == expected
