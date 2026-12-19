@@ -533,7 +533,7 @@ def test_expiry_evaluation_retries_temporary_missing_prices_for_both_bots(tmp_pa
             return next(attempts)
 
         monkeypatch.setattr(tracker, "_fetch_td_expiry_close", flaky_fetch)
-        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 9_937)
         with tracker._connect() as conn:
             row = conn.execute(
                 "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
@@ -615,7 +615,7 @@ def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkey
             return real_complete(*args)
 
         monkeypatch.setattr(tracker, "_complete_evaluation", flaky_complete)
-        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 9_937)
         with tracker._connect() as conn:
             row = conn.execute("SELECT exit_price,result FROM signals WHERE id=?", (row_id,)).fetchone()
             claim = conn.execute("SELECT 1 FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
