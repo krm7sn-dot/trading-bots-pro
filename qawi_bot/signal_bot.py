@@ -549,11 +549,17 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 _apply_forex_risk, direction, note, pair
             )
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Zaqora FX", pair, timeframe, direction, note, int(time.time()))
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", pair, timeframe,
+                direction, note, int(time.time()),
+            )
+            if not saved:
+                await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                return
     except Exception as exc:
         # Never log exception text or traceback: provider URLs may contain API credentials.
-        logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)
-        await query.message.reply_text("تعذر الاتصال بمصدر بيانات السوق حالياً. حاول بعد قليل.")
+        logging.error("Signal analysis/persistence failed (%s)", type(exc).__name__)
+        await query.message.reply_text("تعذر تأكيد بيانات السوق أو حفظ الإشارة؛ لم يتم إرسالها.")
         return
 
     await query.message.reply_text(f"{timeframe} 🟢 {pair}")
