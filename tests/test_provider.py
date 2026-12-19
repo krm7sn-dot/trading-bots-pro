@@ -38,6 +38,31 @@ def test_provider_coordinator_deduplicates_identical_recent_requests(monkeypatch
     assert len(calls) == 1
 
 
+
+def test_provider_coordinator_does_not_share_dedupe_across_auth_headers(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.get_header("X-goog-api-key")) or _Response({"count": len(calls)})),
+    )
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    first = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1/models/test:generateContent",
+        data=b'{"same":true}',
+        headers={"Content-Type": "application/json", "x-goog-api-key": "gold-secret"},
+        method="POST",
+    )
+    second = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1/models/test:generateContent",
+        data=b'{"same":true}',
+        headers={"Content-Type": "application/json", "x-goog-api-key": "forex-secret"},
+        method="POST",
+    )
+    assert coordinator.request_json("gemini", first, timeout=1) == {"count": 1}
+    assert coordinator.request_json("gemini", second, timeout=1) == {"count": 2}
+    assert calls == ["gold-secret", "forex-secret"]
+
+
 def test_provider_coordinator_rate_limits_calls(monkeypatch):
     now = [0.0]
     sleeps = []
