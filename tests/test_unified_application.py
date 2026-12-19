@@ -299,3 +299,44 @@ def test_risk_and_ai_settings_are_namespaced_in_unified_mode(monkeypatch):
     assert forex_risk_setting("RISK_COSTS_JSON").startswith('{"EUR/USD"')
     assert gold_ai_setting("AI_SHADOW_ENABLED", "0") == "1"
     assert forex_ai_setting("AI_SHADOW_ENABLED", "0") == "0"
+
+
+def test_real_engine_modules_build_one_application_without_starting_services():
+    script = """
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+from unified_bot.application import build_application
+app = build_application(
+    token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+    admin_id=77,
+)
+from gold_bot.signal_tracker import DB_PATH as gold_db
+from qawi_bot.signal_tracker import DB_PATH as forex_db
+assert gold_db != forex_db
+assert app.running is False
+assert "gold_bot.gold_bot" in sys.modules
+assert "qawi_bot.signal_bot" in sys.modules
+assert sum(type(handler).__name__ == "CallbackQueryHandler"
+           for handler in app.handlers[0]) == 1
+print("single_application_built_without_polling=True")
+"""
+    env = os.environ.copy()
+    for key in (
+        "ZAQORA_BOT_TOKEN", "ADMIN_ID", "TD_API_KEY",
+        "SIGNAL_DB_PATH", "GOLD_SIGNAL_DB_PATH", "QAWI_SIGNAL_DB_PATH",
+        "ZAQORA_UNIFIED_MODE",
+    ):
+        env.pop(key, None)
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(ROOT)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    assert "single_application_built_without_polling=True" in result.stdout
