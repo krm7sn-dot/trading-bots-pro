@@ -104,7 +104,7 @@ def export_env(vault_path: Path,template_path: Path,output_path: Path,passphrase
 def _password(confirm=False):
  p=getpass.getpass("Vault passphrase (not stored): ")
  if confirm and p!=getpass.getpass("Repeat passphrase: "): raise VaultError("Passphrases do not match.")
- if len(p)<12: raise VaultError("Passphrase must contain at least 12 characters.")
+ if len(p)<20: raise VaultError("Passphrase must contain at least 20 characters.")
  return p
 
 def main(argv=None):
