@@ -33,3 +33,14 @@ def test_import_export_round_trip(tmp_path):
  result=output.read_text(encoding="utf-8")
  assert "ZAQORA_BOT_TOKEN=secret-token" in result and "ADMIN_ID=42" in result
  assert "TD_API_KEY=" in result and "GOLD_AI_SHADOW_ENABLED=0" in result
+
+
+def test_password_prompt_matches_encryption_minimum(monkeypatch):
+ from tools import secrets_vault
+
+ monkeypatch.setattr(secrets_vault.getpass, "getpass", lambda prompt: "x" * 19)
+ with pytest.raises(VaultError, match="at least 20"):
+  secrets_vault._password()
+
+ monkeypatch.setattr(secrets_vault.getpass, "getpass", lambda prompt: "x" * 20)
+ assert secrets_vault._password() == "x" * 20
