@@ -18,6 +18,22 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## تشغيل واجهة Telegram الموحدة (Gold + Forex)
+
+هذه هي نقطة الدخول الموحدة المقترحة: تستخدم **توكن Telegram واحداً** وتوجّه الأوامر إلى محرك Gold أو Forex مع إبقاء قواعد البيانات وإعدادات المخاطر وGemini مستقلة.
+
+من جذر المستودع:
+```bash
+cp .env.example .env
+# اضبط ZAQORA_BOT_TOKEN و ADMIN_ID و TD_API_KEY محلياً
+python -m unified_bot.application
+```
+
+- اضبط مسارات قواعد البيانات منفصلة عبر `GOLD_SIGNAL_DB_PATH` و`QAWI_SIGNAL_DB_PATH`، أو اتركهما فارغين لاستخدام المسارين الافتراضيين المنفصلين.
+- إعدادات المخاطر وGemini مستقلة لكل محرك عبر متغيرات `GOLD_*` و`QAWI_*`.
+- ابدأ بـ `/start` ثم اختر Gold أو Forex. ويمكن استخدام `/gold` و`/forex` و`/goldstats` و`/forexstats`.
+- يظل ماسح Gold والبث التلقائيان معطلين افتراضياً. لا تُشغّل الاختبارات polling أو أي اتصالات Telegram أو تداول حي.
+
 ## إعداد Gold
 من جذر المستودع:
 ```bash
