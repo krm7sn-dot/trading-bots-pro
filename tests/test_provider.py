@@ -267,3 +267,39 @@ def test_public_external_provider_boundary_rejects_unknown_provider(monkeypatch)
     with pytest.raises(ValueError):
         provider_module.request_bytes("unknown", _request(), timeout=1)
     assert calls == []
+
+
+def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
+    from unified_bot import provider as provider_module
+
+    class _InvalidResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"not-json"
+
+    calls = []
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    monkeypatch.setattr(provider_module, "DEFAULT_PROVIDER_COORDINATOR", coordinator)
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+
+    def transport(request, timeout):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            return _InvalidResponse()
+        return _Response({"recovered": True})
+
+    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    request = _request("https://calendar.invalid/events")
+
+    with pytest.raises(json.JSONDecodeError):
+        provider_module.request_json_data("economic_calendar", request, timeout=1)
+
+    assert provider_module.request_json_data(
+        "economic_calendar", request, timeout=1
+    ) == {"recovered": True}
+    assert calls == ["https://calendar.invalid/events"] * 2
