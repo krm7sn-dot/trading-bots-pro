@@ -1,5 +1,6 @@
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
@@ -967,19 +968,13 @@ async def post_shutdown(app) -> None:
     outbox_task = _OUTBOX_TASK
     _OUTBOX_TASK = None
     try:
-        if outbox_task is not None and not outbox_task.done():
-            outbox_task.cancel()
-        if outbox_task is not None:
-            try:
-                await outbox_task
-            except asyncio.CancelledError:
-                pass
-        pending = tuple(_BG_TASKS)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await cancel_and_wait(
+            (outbox_task, *_BG_TASKS),
+            engine="Forex",
+            timeout=15.0,
+        )
     finally:
         shutdown_tracker()
-
 
 def main() -> None:
     if _unified_dry_run_enabled():
