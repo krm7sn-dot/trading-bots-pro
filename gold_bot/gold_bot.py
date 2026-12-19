@@ -1,8 +1,8 @@
 import datetime
 import logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import (
@@ -612,19 +612,11 @@ async def post_shutdown(app):
     _AUTO_SCANNER_TASK = None
     _OUTBOX_TASK = None
     try:
-        for task in (scanner_task, outbox_task):
-            if task is not None and not task.done():
-                task.cancel()
-        for task in (scanner_task, outbox_task):
-            if task is not None:
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-
-        pending = tuple(_BG_TASKS)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await cancel_and_wait(
+            (scanner_task, outbox_task, *_BG_TASKS),
+            engine="Gold",
+            timeout=15.0,
+        )
     finally:
         shutdown_tracker()
 
