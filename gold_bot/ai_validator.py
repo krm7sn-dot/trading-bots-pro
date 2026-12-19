@@ -15,7 +15,7 @@ from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 
 _ENGINE_PREFIX = "GOLD"
-_ENGINE_ENV = current_engine_environment()
+_ENGINE_ENV = current_engine_environment("gold")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
