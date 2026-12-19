@@ -1,6 +1,9 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
 from unified_bot.safety import SafetyGate
+from unified_bot.config import current_engine_environment, engine_env_get
+
+_ENGINE_ENV = current_engine_environment("gold")
 from pathlib import Path
 
 _BASE_DIR = Path(__file__).resolve().parent
@@ -93,18 +96,10 @@ def _format_remaining(mins: float) -> str:
     return " و ".join(parts) if parts else "أقل من دقيقة"
 
 def _get_td_key() -> str:
-    key = engine_env_get("TD_API_KEY", "", _ENGINE_ENV) or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
-    if key:
-        return key
-    for env_path in (_BASE_DIR / ".env", Path.home() / "gold_bot" / ".gold_env"):
-        if env_path.exists():
-            try:
-                for line in env_path.read_text(encoding="utf-8").splitlines():
-                    if line.strip().startswith(("TD_API_KEY=", "TWELVE_DATA_API_KEY=")):
-                        return line.split("=", 1)[1].strip().strip("\"'")
-            except OSError:
-                continue
-    return ""
+    return (
+        engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
+        or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
+    )
 
 def get_gold_price_comparison() -> str:
     now = time.monotonic()
