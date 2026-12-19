@@ -57,7 +57,7 @@ PAIRS = [
 DEFAULT_PAIR = "EUR/USD"
 SUPPORTED_PAIRS = PAIRS
 TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
-ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
+ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
