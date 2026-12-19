@@ -264,6 +264,7 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
             )
             monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-{index}.sqlite3")
             monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
             monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
             monkeypatch.setattr(
                 tracker, "_fetch_td_expiry_close",
@@ -516,6 +517,7 @@ def test_expiry_evaluation_retries_temporary_missing_prices_for_both_bots(tmp_pa
         tracker = load(f"{bot}_retry_test", ROOT / bot / "signal_tracker.py")
         monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-retry.sqlite3")
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
         monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
         tracker.init_db()
         with tracker._connect() as conn:
@@ -596,6 +598,7 @@ def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkey
         tracker = load(f"{bot}_worker_retry_test", ROOT / bot / "signal_tracker.py")
         monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-worker-retry.sqlite3")
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
         monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
         tracker.init_db()
         with tracker._connect() as conn:
