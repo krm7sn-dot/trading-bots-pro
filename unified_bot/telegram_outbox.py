@@ -70,15 +70,11 @@ async def _send_message(bot: Any, message: dict[str, Any]) -> None:
             chat_id=chat_id, text=str(message["text"]), reply_markup=markup
         )
     elif kind == "sticker":
-        try:
-            await bot.send_sticker(chat_id=chat_id, sticker=str(message["file_id"]))
-        except Exception as exc:
-            logging.warning("Outbox sticker delivery failed (%s)", type(exc).__name__)
+        # Let delivery failures reach dispatch_pending so the lease is released
+        # for retry instead of incorrectly acknowledging an unsent message.
+        await bot.send_sticker(chat_id=chat_id, sticker=str(message["file_id"]))
     elif kind == "photo":
-        try:
-            await bot.send_photo(chat_id=chat_id, photo=str(message["file_id"]))
-        except Exception as exc:
-            logging.warning("Outbox photo delivery failed (%s)", type(exc).__name__)
+        await bot.send_photo(chat_id=chat_id, photo=str(message["file_id"]))
     else:
         raise ValueError("unsupported Telegram outbox message kind")
 
