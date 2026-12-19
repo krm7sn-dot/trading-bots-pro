@@ -667,7 +667,18 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             _apply_forex_risk, direction, note, best_pair
         )
     if direction in ("CALL", "PUT"):
-        bg(record_signal, "Zaqora FX", best_pair, "1min", direction, note, int(time.time()))
+        try:
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", best_pair, "1min",
+                direction, note, int(time.time()),
+            )
+        except Exception as exc:
+            logging.error("Forex signal persistence failed (%s)", type(exc).__name__)
+            await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+            return
+        if not saved:
+            await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+            return
     await update.message.reply_text(
         f"الأزواج الحقيقية المقروءة: {summary}\n"
         f"الاختيار الأعلى عائداً: {best_pair}"
@@ -732,7 +743,13 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 _apply_forex_risk, direction, note, pair
             )
         if direction in ("CALL", "PUT"):
-            bg(record_signal, "Zaqora FX", pair, tf, direction, note, int(time.time()))
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora FX", pair, tf,
+                direction, note, int(time.time()),
+            )
+            if not saved:
+                await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                return
         sid = stickers.get(direction, "")
         kb = timeframes_reply_keyboard(pair)
         if direction in ("CALL", "PUT", "WAIT") and sid:
