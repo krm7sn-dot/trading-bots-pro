@@ -1,0 +1,93 @@
+import json
+import threading
+import urllib.request
+
+import pytest
+
+from unified_bot.provider import CircuitOpenError, ProviderCoordinator
+
+
+class _Response:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return json.dumps(self.payload).encode()
+
+
+def _request(url="https://provider.invalid/data"):
+    return urllib.request.Request(url)
+
+
+def test_provider_coordinator_deduplicates_identical_recent_requests(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _Response({"ok": True})),
+    )
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    first = coordinator.request_json("gemini", _request(), timeout=1)
+    second = coordinator.request_json("gemini", _request(), timeout=1)
+    assert first == second == {"ok": True}
+    assert len(calls) == 1
+
+
+def test_provider_coordinator_rate_limits_calls(monkeypatch):
+    now = [0.0]
+    sleeps = []
+
+    def sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _Response({"ok": True}))
+    coordinator = ProviderCoordinator(
+        min_interval=2, dedupe_ttl=0, clock=lambda: now[0], sleeper=sleep,
+    )
+    coordinator.request_json("twelve_data", _request("/one"), timeout=1)
+    coordinator.request_json("twelve_data", _request("/two"), timeout=1)
+    assert sleeps == [2]
+
+
+def test_provider_coordinator_opens_and_recovers_circuit(monkeypatch):
+    now = [100.0]
+    calls = []
+
+    def fail(request, timeout):
+        calls.append(request.full_url)
+        raise OSError("provider unavailable")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=2, cooldown=10,
+        clock=lambda: now[0], sleeper=lambda delay: None,
+    )
+    with pytest.raises(OSError):
+        coordinator.request_json("gemini", _request("/a"), timeout=1)
+    with pytest.raises(OSError):
+        coordinator.request_json("gemini", _request("/b"), timeout=1)
+    with pytest.raises(CircuitOpenError):
+        coordinator.request_json("gemini", _request("/c"), timeout=1)
+    assert len(calls) == 2
+
+    now[0] += 11
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _Response({"recovered": True}))
+    assert coordinator.request_json("gemini", _request("/d"), timeout=1) == {"recovered": True}
+
+
+def test_provider_coordinator_does_not_share_dedupe_between_providers(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _Response({"count": len(calls)})),
+    )
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    assert coordinator.request_json("gemini", _request(), timeout=1) == {"count": 1}
+    assert coordinator.request_json("twelve_data", _request(), timeout=1) == {"count": 2}
+    assert len(calls) == 2
