@@ -71,7 +71,7 @@ class ProviderCoordinator:
         ))
         return hashlib.sha256(material).hexdigest()
 
-    def request_json(self, provider: str, request: urllib.request.Request, *, timeout: float) -> dict:
+    def request_bytes(self, provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
         if not provider or timeout <= 0:
             raise ValueError("Provider name and positive timeout are required.")
         state = self._state(provider)
@@ -100,9 +100,9 @@ class ProviderCoordinator:
             if delay:
                 self.sleeper(delay)
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("Provider response must be a JSON object.")
+                payload = response.read()
+            if not isinstance(payload, bytes):
+                raise TypeError("Provider response body must be bytes.")
         except BaseException as exc:
             # Always release coalesced waiters, including on process-level
             # interrupts, but only transport failures should trip the circuit.
@@ -126,6 +126,12 @@ class ProviderCoordinator:
                 future.set_result(payload)
             return payload
 
+    def request_json(self, provider: str, request: urllib.request.Request, *, timeout: float) -> dict:
+        payload = self.request_bytes(provider, request, timeout=timeout)
+        result = json.loads(payload.decode("utf-8"))
+        if not isinstance(result, dict):
+            raise ValueError("Provider response must be a JSON object.")
+        return result
 
 DEFAULT_PROVIDER_COORDINATOR = ProviderCoordinator()
 
@@ -139,3 +145,19 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
+
+
+def request_bytes(provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
+    """Fetch a non-JSON response through the guarded shared coordinator."""
+    if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
+        raise ValueError("Unsupported external-data provider.")
+    SafetyGate.require_external_access("external_http")
+    return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
+
+
+def request_json_data(provider: str, request: urllib.request.Request, *, timeout: float) -> Any:
+    """Fetch and decode any JSON value, including arrays, through the coordinator."""
+    if provider not in {"economic_calendar", "forex_calendar", "gold_quote", "news_translation"}:
+        raise ValueError("Unsupported external-data provider.")
+    payload = request_bytes(provider, request, timeout=timeout)
+    return json.loads(payload.decode("utf-8"))
