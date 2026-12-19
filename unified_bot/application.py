@@ -34,6 +34,13 @@ def _load_engines() -> SimpleNamespace:
     return SimpleNamespace(gold=gold, forex=forex)
 
 
+def _validate_engine_database_paths(engines: Any) -> None:
+    gold_path = os.path.realpath(str(engines.gold.DB_PATH))
+    forex_path = os.path.realpath(str(engines.forex.DB_PATH))
+    if gold_path == forex_path:
+        raise ValueError("Gold and Forex SQLite database paths must resolve to different files.")
+
+
 def _home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🥇 Gold", callback_data="engine:gold")],
@@ -223,6 +230,8 @@ def build_application(
         if not os.environ.get("TD_API_KEY", "").strip():
             raise ValueError("TD_API_KEY is required to load the trading engines.")
         engines = _load_engines()
+
+    _validate_engine_database_paths(engines)
 
     async def post_init(app: Application) -> None:
         if dry_run:
