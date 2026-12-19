@@ -17,7 +17,7 @@ from telegram.ext import (
     filters,
 )
 
-from unified_bot.config import load_config, load_root_environment
+from unified_bot.config import load_config, load_root_environment, parse_bool
 
 
 def _is_admin(update: Update, admin_id: int) -> bool:
@@ -193,16 +193,22 @@ def build_application(
     admin_id = int(admin_id)
     os.environ["ADMIN_ID"] = str(admin_id)
 
+    dry_run = parse_bool(os.environ.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN")
+
     if engines is None:
         if not os.environ.get("TD_API_KEY", "").strip():
             raise ValueError("TD_API_KEY is required to load the trading engines.")
         engines = _load_engines()
 
     async def post_init(app: Application) -> None:
+        if dry_run:
+            logging.info("UNIFIED_DRY_RUN is enabled; engine workers and external services remain stopped.")
+            return
         await _start_engines(app, engines)
 
     async def post_shutdown(app: Application) -> None:
-        await _stop_engines(app, engines)
+        if not dry_run:
+            await _stop_engines(app, engines)
 
     async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await unified_start(update, context, int(admin_id))
@@ -257,6 +263,9 @@ def build_application(
 
 def main() -> None:
     app = build_application()
+    if parse_bool(os.environ.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
+        print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
+        return
     print("Zaqora Trading unified Telegram application is ready.")
     app.run_polling(drop_pending_updates=False)
 
