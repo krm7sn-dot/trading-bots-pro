@@ -533,11 +533,10 @@ async def auto_scanner_loop(app):
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
-                if not BROADCAST_ENABLED:
-                    logging.info("Gold signal detected; broadcast is disabled by configuration.")
-                    continue
-
                 async def broadcast_saved_signal():
+                    if not BROADCAST_ENABLED:
+                        logging.info("Gold signal detected; broadcast is disabled by configuration.")
+                        return
                     for subscriber_id in list(SUBSCRIBERS):
                         try:
                             await send_signal_with_sticker(app.bot, subscriber_id, sig_5m, alert_text)
