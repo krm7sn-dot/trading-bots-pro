@@ -3,6 +3,7 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.persistence import SignalPersistenceError, persist_before_delivery
 from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
@@ -459,17 +460,16 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
                 if sig in ("CALL", "PUT"):
                     try:
-                        saved = await asyncio.to_thread(
-                            record_signal, "Zaqora Gold", "XAU/USD", tf_map[t],
+                        await persist_before_delivery(
+                            record_signal,
+                            lambda: send_signal_with_sticker(context.bot, cid, sig, report),
+                            "Zaqora Gold", "XAU/USD", tf_map[t],
                             sig, report, int(time.time()),
                         )
-                    except Exception as exc:
-                        logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+                    except SignalPersistenceError:
+                        logging.error("Gold signal persistence was not confirmed; delivery blocked.")
                         await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
-                        return
-                    if not saved:
-                        await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
-                        return
+                    return
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -533,21 +533,24 @@ async def auto_scanner_loop(app):
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
-                saved = await asyncio.to_thread(
-                    record_signal, "Zaqora Gold", "XAU/USD", "5m",
-                    sig_5m, rep_5m, int(time.time()),
-                )
-                if not saved:
-                    logging.error("Gold radar signal persistence failed; broadcast suppressed.")
-                    continue
-                if not BROADCAST_ENABLED:
-                    logging.info("Gold signal detected; broadcast is disabled by configuration.")
-                    continue
-                for cid in list(SUBSCRIBERS):
-                    try:
-                        await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
-                    except Exception:
-                        pass
+                async def broadcast_saved_signal():
+                    if not BROADCAST_ENABLED:
+                        logging.info("Gold signal detected; broadcast is disabled by configuration.")
+                        return
+                    for subscriber_id in list(SUBSCRIBERS):
+                        try:
+                            await send_signal_with_sticker(app.bot, subscriber_id, sig_5m, alert_text)
+                        except Exception as exc:
+                            logging.warning("Gold radar delivery failed (%s)", type(exc).__name__)
+
+                try:
+                    await persist_before_delivery(
+                        record_signal, broadcast_saved_signal,
+                        "Zaqora Gold", "XAU/USD", "5m",
+                        sig_5m, rep_5m, int(time.time()),
+                    )
+                except SignalPersistenceError:
+                    logging.error("Gold radar persistence was not confirmed; broadcast blocked.")
         except Exception as e:
             logging.error("Radar loop error (%s)", type(e).__name__)
 
@@ -654,17 +657,16 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
     if sig in ("CALL", "PUT"):
         try:
-            saved = await asyncio.to_thread(
-                record_signal, "Zaqora Gold", "XAU/USD", mode,
+            await persist_before_delivery(
+                record_signal,
+                lambda: send_signal_with_sticker(context.bot, cid, sig, report),
+                "Zaqora Gold", "XAU/USD", mode,
                 sig, report, int(time.time()),
             )
-        except Exception as exc:
-            logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+        except SignalPersistenceError:
+            logging.error("Gold signal persistence was not confirmed; delivery blocked.")
             await query.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
-            return
-        if not saved:
-            await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
-            return
+        return
     await send_signal_with_sticker(context.bot, cid, sig, report)
 
 

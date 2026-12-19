@@ -1,5 +1,6 @@
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.persistence import SignalPersistenceError, persist_before_delivery
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini
@@ -553,30 +554,34 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             direction, note = await asyncio.to_thread(
                 _apply_forex_risk, direction, note, pair
             )
-        if direction in ("CALL", "PUT"):
-            saved = await asyncio.to_thread(
-                record_signal, "Zaqora FX", pair, timeframe,
-                direction, note, int(time.time()),
-            )
-            if not saved:
-                await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
-                return
     except Exception as exc:
         # Never log exception text or traceback: provider URLs may contain API credentials.
         logging.error("Signal analysis/persistence failed (%s)", type(exc).__name__)
         await query.message.reply_text("تعذر تأكيد بيانات السوق أو حفظ الإشارة؛ لم يتم إرسالها.")
         return
 
-    await query.message.reply_text(f"{timeframe} 🟢 {pair}")
+    async def deliver_forex_signal():
+        await query.message.reply_text(f"{timeframe} 🟢 {pair}")
+        sticker_id = stickers.get(direction, "")
+        if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+            try:
+                await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
+            except Exception as exc:
+                logging.warning("Signal media send failed (%s)", type(exc).__name__)
+        await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
+        await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
 
-    sticker_id = stickers.get(direction, "")
-    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+    if direction in ("CALL", "PUT"):
         try:
-            await (query.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else query.message.reply_photo(photo=sticker_id))
-        except Exception as exc:
-            logging.warning("Signal media send failed (%s)", type(exc).__name__)
-    await query.message.reply_text(f"{direction} — {pair} ({timeframe})\n{note}")
-    await query.message.reply_text("اختر المدة التالية:", reply_markup=timeframe_keyboard(pair))
+            await persist_before_delivery(
+                record_signal, deliver_forex_signal,
+                "Zaqora FX", pair, timeframe, direction, note, int(time.time()),
+            )
+        except SignalPersistenceError:
+            logging.error("Forex signal persistence was not confirmed; delivery blocked.")
+            await query.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+        return
+    await deliver_forex_signal()
 
 
 import re
@@ -672,33 +677,34 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         direction, note = await asyncio.to_thread(
             _apply_forex_risk, direction, note, best_pair
         )
+    async def deliver_best_pair_signal():
+        await update.message.reply_text(
+            f"الأزواج الحقيقية المقروءة: {summary}\n"
+            f"الاختيار الأعلى عائداً: {best_pair}"
+            + (f" ({best_payout}%)" if best_payout else "")
+            + f"\n\n1min 🟢 {best_pair}"
+        )
+        sticker_id = stickers.get(direction, "")
+        if direction in ("CALL", "PUT", "WAIT") and sticker_id:
+            try:
+                await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
+            except Exception as exc:
+                logging.warning("Signal media send failed (%s)", type(exc).__name__)
+        await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
+        await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
+
     if direction in ("CALL", "PUT"):
         try:
-            saved = await asyncio.to_thread(
-                record_signal, "Zaqora FX", best_pair, "1min",
-                direction, note, int(time.time()),
+            await persist_before_delivery(
+                record_signal, deliver_best_pair_signal,
+                "Zaqora FX", best_pair, "1min", direction, note, int(time.time()),
             )
-        except Exception as exc:
-            logging.error("Forex signal persistence failed (%s)", type(exc).__name__)
+        except SignalPersistenceError:
+            logging.error("Forex signal persistence was not confirmed; delivery blocked.")
             await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
-            return
-        if not saved:
-            await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
-            return
-    await update.message.reply_text(
-        f"الأزواج الحقيقية المقروءة: {summary}\n"
-        f"الاختيار الأعلى عائداً: {best_pair}"
-        + (f" ({best_payout}%)" if best_payout else "")
-        + f"\n\n1min 🟢 {best_pair}"
-    )
-    sticker_id = stickers.get(direction, "")
-    if direction in ("CALL", "PUT", "WAIT") and sticker_id:
-        try:
-            await (update.message.reply_sticker(sticker=sticker_id) if sticker_id.startswith("CAAC") else update.message.reply_photo(photo=sticker_id))
-        except Exception as exc:
-            logging.warning("Signal media send failed (%s)", type(exc).__name__)
-    await update.message.reply_text(f"الإشارة: {direction} — {best_pair} (1min)\n{note}")
-    await update.message.reply_text("اختر المدة التالية أو أرسل لقطة جديدة:", reply_markup=timeframe_keyboard(best_pair))
+        return
+    await deliver_best_pair_signal()
+
 
 
 OTC_FILE = PROJECT_DIR / "otc_closes.json"
@@ -749,22 +755,27 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
             direction, note = await asyncio.to_thread(
                 _apply_forex_risk, direction, note, pair
             )
+        async def deliver_otc_signal():
+            sid = stickers.get(direction, "")
+            kb = timeframes_reply_keyboard(pair)
+            if direction in ("CALL", "PUT", "WAIT") and sid:
+                try:
+                    await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
+                except Exception as exc:
+                    logging.warning("Signal media send failed (%s)", type(exc).__name__)
+            await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
+
         if direction in ("CALL", "PUT"):
-            saved = await asyncio.to_thread(
-                record_signal, "Zaqora FX", pair, tf,
-                direction, note, int(time.time()),
-            )
-            if not saved:
-                await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
-                return
-        sid = stickers.get(direction, "")
-        kb = timeframes_reply_keyboard(pair)
-        if direction in ("CALL", "PUT", "WAIT") and sid:
             try:
-                await (update.message.reply_sticker(sticker=sid) if sid.startswith("CAAC") else update.message.reply_photo(photo=sid))
-            except Exception as exc:
-                logging.warning("Signal media send failed (%s)", type(exc).__name__)
-        await update.message.reply_text(f"{direction} — {pair} ({tf})\n{note}", reply_markup=kb)
+                await persist_before_delivery(
+                    record_signal, deliver_otc_signal,
+                    "Zaqora FX", pair, tf, direction, note, int(time.time()),
+                )
+            except SignalPersistenceError:
+                logging.error("Forex OTC signal persistence was not confirmed; delivery blocked.")
+                await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+            return
+        await deliver_otc_signal()
         return
 
     pair = context.user_data.get("pair", DEFAULT_PAIR)
