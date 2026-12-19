@@ -56,10 +56,19 @@ class ProviderCoordinator:
     @staticmethod
     def _request_key(request: urllib.request.Request) -> str:
         body = request.data or b""
+        # Authentication headers are part of request identity, but their raw
+        # values are never retained or logged. This prevents cross-engine
+        # Gemini credentials from sharing cached/in-flight responses.
+        auth_headers = b"\0".join(
+            name.lower().encode() + b":" + hashlib.sha256(value.encode()).digest()
+            for name, value in sorted(request.header_items(), key=lambda item: item[0].lower())
+            if name.lower() in {"authorization", "x-goog-api-key", "x-api-key", "api-key"}
+        )
         material = b"\0".join((
             request.get_method().encode(),
             request.full_url.encode(),
             hashlib.sha256(body).digest(),
+            auth_headers,
         ))
         return hashlib.sha256(material).hexdigest()
 
@@ -97,10 +106,13 @@ class ProviderCoordinator:
                 raise ValueError("Provider response must be a JSON object.")
         except BaseException as exc:
             with state.lock:
-                state.failures += 1
-                if state.failures >= self.failure_threshold:
-                    state.opened_until = self.clock() + self.cooldown
-                    state.failures = 0
+                # Always release waiters, but do not count process-control
+                # exceptions (KeyboardInterrupt/SystemExit) as provider outages.
+                if isinstance(exc, Exception):
+                    state.failures += 1
+                    if state.failures >= self.failure_threshold:
+                        state.opened_until = self.clock() + self.cooldown
+                        state.failures = 0
                 state.inflight.pop(key, None)
                 future.set_exception(exc)
             raise
