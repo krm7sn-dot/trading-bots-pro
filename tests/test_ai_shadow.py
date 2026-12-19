@@ -36,7 +36,9 @@ def mock_provider_request(monkeypatch, module, fake_urlopen):
     """Mock the transport at the coordinator's call boundary."""
     def request_json(provider, request, *, timeout):
         assert provider == "gemini"
-        return fake_urlopen(request, timeout=timeout)
+        response = fake_urlopen(request, timeout=timeout)
+        with response:
+            return json.loads(response.read().decode("utf-8"))
     monkeypatch.setattr(module, "request_json", request_json)
 
 class FakeResponse:
@@ -84,9 +86,11 @@ def test_missing_key_fails_open_to_original_direction_and_audits(monkeypatch, tm
 def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch, tmp_path):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "success.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
     payload = {"candidates": [{"content": {"parts": [{"text": json.dumps({
         "verdict": "contradicts", "confidence": 91, "rationale": "Momentum conflicts with the existing direction."
     })}]}}]}
@@ -119,9 +123,11 @@ def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch,
     import urllib.error
 
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "failures.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
     module = load_validator("qawi_bot", "qawi_shadow_failures")
     mock_provider_request(monkeypatch, module, lambda request, timeout: FakeResponse({"candidates": []}))
     assert module.verify_signal_with_gemini("EUR/USD", "1m", "CALL", "ctx") == "CALL"
@@ -149,9 +155,11 @@ def _market_ai_payload():
 
 def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
+    set_shadow_enabled(monkeypatch, False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     audit = tmp_path / "new-analyzer-off.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
 
     for bot in ("gold_bot", "qawi_bot"):
         module = load_validator(bot, f"{bot}_new_analyzer_off")
@@ -171,9 +179,11 @@ def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
 
 def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     audit = tmp_path / "new-analyzer-missing-key.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
 
     for bot in ("gold_bot", "qawi_bot"):
         module = load_validator(bot, f"{bot}_new_analyzer_missing")
@@ -190,9 +200,11 @@ def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
 def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "new-analyzer-success.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
 
     response = {
         "candidates": [{
@@ -239,9 +251,11 @@ def test_new_market_analyzer_invalid_response_and_network_failure(
     import urllib.error
 
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
     audit = tmp_path / "new-analyzer-failures.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
 
     module = load_validator("gold_bot", "gold_new_analyzer_failures")
 
@@ -283,6 +297,7 @@ def test_forex_market_ai_uses_qawi_setting_in_unified_mode(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
     monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "1")
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
+    set_shadow_enabled(monkeypatch, False)
     module = importlib.import_module("qawi_bot.signal_bot")
     calls = {}
 
