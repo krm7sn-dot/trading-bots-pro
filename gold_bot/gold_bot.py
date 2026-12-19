@@ -454,7 +454,18 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 report = _append_gold_ai_report(report, ai_result)
                 sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
                 if sig in ("CALL", "PUT"):
-                    bg(record_signal, "Zaqora Gold", "XAU/USD", tf_map[t], sig, report, int(time.time()))
+                    try:
+                        saved = await asyncio.to_thread(
+                            record_signal, "Zaqora Gold", "XAU/USD", tf_map[t],
+                            sig, report, int(time.time()),
+                        )
+                    except Exception as exc:
+                        logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+                        await update.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+                        return
+                    if not saved:
+                        await update.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+                        return
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -628,9 +639,20 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ai_result = await asyncio.to_thread(_run_gold_market_ai, mode, sig, report, ai_context)
         report = _append_gold_ai_report(report, ai_result)
     sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
+    if sig in ("CALL", "PUT"):
+        try:
+            saved = await asyncio.to_thread(
+                record_signal, "Zaqora Gold", "XAU/USD", mode,
+                sig, report, int(time.time()),
+            )
+        except Exception as exc:
+            logging.error("Gold signal persistence failed (%s)", type(exc).__name__)
+            await query.message.reply_text("تعذر حفظ الإشارة بأمان؛ لم يتم إرسالها.")
+            return
+        if not saved:
+            await query.message.reply_text("تعذر حفظ الإشارة في قاعدة البيانات؛ لم يتم إرسالها.")
+            return
     await send_signal_with_sticker(context.bot, cid, sig, report)
-    if sig in ('CALL', 'PUT'):
-        bg(record_signal, 'Zaqora Gold', 'XAU/USD', mode, sig, report, int(time.time()))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
