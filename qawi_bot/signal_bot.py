@@ -38,7 +38,7 @@ def bg(fn, *args):
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
-_ENGINE_ENV = current_engine_environment()
+_ENGINE_ENV = current_engine_environment("forex")
 TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
 TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
