@@ -496,8 +496,8 @@ def test_existing_signal_databases_migrate_decision_timestamp(tmp_path, monkeypa
 def test_each_bot_requires_its_own_dedicated_telegram_token():
     gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
     qawi = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("GOLD_BOT_TOKEN", "").strip()' in gold
-    assert 'os.environ.get("QAWI_BOT_TOKEN", "").strip()' in qawi
+    assert 'engine_env_get("GOLD_BOT_TOKEN", "", _ENGINE_ENV).strip()' in gold
+    assert 'engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()' in qawi
     assert 'or os.environ.get("BOT_TOKEN"' not in gold
     assert 'os.environ.get("BOT_TOKEN"' not in qawi
     assert "GOLD_BOT_TOKEN=" in (ROOT / "gold_bot" / ".env.example").read_text()
@@ -586,7 +586,7 @@ def test_gold_auto_scanner_is_disabled_by_default():
     assert "GOLD_AUTO_SCANNER_ENABLED=0" in env_example
 
     source = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("GOLD_AUTO_SCANNER_ENABLED", "0")' in source
+    assert 'engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_ENV)' in source
     assert 'if not AUTO_SCANNER_ENABLED:' in source
     assert "no background scanner task was started" in source
 

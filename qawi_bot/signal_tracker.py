@@ -13,40 +13,25 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unified_bot.config import current_engine_environment, engine_env_get
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 from unified_bot.outbox import enqueue_in_transaction, init_outbox
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
 
 
-def _load_local_env():
-    candidates = [_PROJECT_DIR / ".env"]
-    if _PROJECT_DIR.name == "gold_bot":
-        candidates.append(Path.home() / "gold_bot" / ".gold_env")
-    for env_file in candidates:
-        if not env_file.exists():
-            continue
-        try:
-            for raw in env_file.read_text(encoding="utf-8").splitlines():
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip().strip(chr(34) + chr(39)))
-        except OSError:
-            logging.warning("Could not read environment file %s", env_file)
-
-
-_load_local_env()
-_DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
+_ENGINE_ENV = current_engine_environment("forex")
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
 _DB_ENV = "QAWI_SIGNAL_DB_PATH"
-if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
-    _configured_db = os.environ.get(_DB_ENV)
+if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+    _configured_db = engine_env_get(_DB_ENV, "", _ENGINE_ENV)
 else:
-    _configured_db = os.environ.get(_DB_ENV) or os.environ.get("SIGNAL_DB_PATH")
-DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser()
+    _configured_db = (
+        engine_env_get(_DB_ENV, "", _ENGINE_ENV)
+        or engine_env_get("SIGNAL_DB_PATH", "", _ENGINE_ENV)
+    )
+DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser().resolve()
 
 # Keep these aliases compatible with the timeframe names used by both bots.
 TF_INTERVALS = {
@@ -101,7 +86,7 @@ def fetch_stats_snapshot():
 
 
 def _td_key() -> str:
-    return os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
+    return engine_env_get("TD_API_KEY", "", _ENGINE_ENV) or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
 
 
 def _expiry_timestamp(signal_ts: int, tf: str) -> int:
@@ -166,8 +151,7 @@ def _fetch_td_live_price(symbol: str) -> float:
     url = "https://api.twelvedata.com/price?" + urllib.parse.urlencode({"symbol": sym, "apikey": key})
     req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = request_json("twelve_data", req, timeout=12)
         return float(data["price"]) if data.get("price") is not None else 0.0
     except Exception as exc:
         logging.warning("Twelve Data entry price fetch failed for %s (%s)", symbol, type(exc).__name__)
@@ -197,8 +181,7 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
     url = "https://api.twelvedata.com/time_series?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = request_json("twelve_data", req, timeout=15)
         values = data.get("values") if isinstance(data, dict) else None
         if not isinstance(values, list):
             logging.warning("Twelve Data returned no candle values for %s %s: %s", sym, tf, data.get("message", "unknown response"))

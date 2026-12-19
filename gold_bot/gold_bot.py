@@ -1,8 +1,9 @@
 import datetime
 import logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
+from unified_bot.config import current_engine_environment, engine_env_get
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import (
@@ -43,26 +44,15 @@ def bg(fn, *args):
             _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
-def load_env(path):
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-
-load_env(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
-load_env(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
-load_env(os.path.expanduser("~/gold_bot/.gold_env"))
-BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN", "").strip()
-ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
+_ENGINE_ENV = current_engine_environment("gold")
+BOT_TOKEN = engine_env_get("GOLD_BOT_TOKEN", "", _ENGINE_ENV).strip()
+ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
-TD_KEY = os.environ.get("TD_API_KEY", "")
-AUTO_SCANNER_ENABLED = os.environ.get("GOLD_AUTO_SCANNER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
-BROADCAST_ENABLED = os.environ.get("GOLD_BROADCAST_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
+AUTO_SCANNER_ENABLED = engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
+BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 STICKERS_PATH = os.path.join(PROJECT_DIR, "stickers.json")
@@ -612,19 +602,12 @@ async def post_shutdown(app):
     _AUTO_SCANNER_TASK = None
     _OUTBOX_TASK = None
     try:
-        for task in (scanner_task, outbox_task):
-            if task is not None and not task.done():
-                task.cancel()
-        for task in (scanner_task, outbox_task):
-            if task is not None:
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-
-        pending = tuple(_BG_TASKS)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await cancel_and_wait(
+            (scanner_task, outbox_task, *_BG_TASKS),
+            engine="Gold",
+            timeout=15.0,
+            cancel=(scanner_task, outbox_task),
+        )
     finally:
         shutdown_tracker()
 

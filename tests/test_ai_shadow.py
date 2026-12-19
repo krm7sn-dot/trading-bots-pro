@@ -9,7 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def load_validator(bot, name):
     # Import through the package so internal sibling imports resolve exactly
     # as they do in the unified application.
-    return importlib.import_module(f"{bot}.ai_validator")
+    module = importlib.import_module(f"{bot}.ai_validator")
+    # These tests exercise standalone runtime environment reads. Reload so a
+    # prior unified-engine import scope cannot leak its immutable snapshot.
+    return importlib.reload(module)
 
 class FakeResponse:
     def __init__(self, payload):
@@ -163,6 +166,16 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
     audit = tmp_path / "new-analyzer-success.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
 
+    from unified_bot import provider as provider_module
+    from unified_bot.provider import ProviderCoordinator
+
+    # Isolate this test from the process-wide deduplication cache.
+    monkeypatch.setattr(
+        provider_module,
+        "DEFAULT_PROVIDER_COORDINATOR",
+        ProviderCoordinator(min_interval=0, dedupe_ttl=0),
+    )
+
     response = {
         "candidates": [{
             "content": {
@@ -181,7 +194,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
             seen["body"] = json.loads(request.data.decode())
             return FakeResponse(response)
 
-        monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(provider_module.urllib.request, "urlopen", fake_urlopen)
 
         result = module.analyze_market_with_gemini(
             "EUR/USD", "15m", signal, {"test": "snapshot"}

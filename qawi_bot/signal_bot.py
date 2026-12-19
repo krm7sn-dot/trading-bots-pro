@@ -1,5 +1,7 @@
+from unified_bot.config import current_engine_environment, engine_env_get
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
@@ -36,20 +38,9 @@ def bg(fn, *args):
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
-def _load_env_file(path: Path) -> None:
-    if not path.exists():
-        return
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-
-_load_env_file(PROJECT_DIR / ".env")
-_load_env_file(PROJECT_DIR.parent / ".env")
-TOKEN = os.environ.get("QAWI_BOT_TOKEN", "").strip()
-TD_KEY = os.environ.get("TD_API_KEY", "")
+_ENGINE_ENV = current_engine_environment("forex")
+TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
+TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
 
 PAIRS = [
@@ -66,7 +57,7 @@ PAIRS = [
 DEFAULT_PAIR = "EUR/USD"
 SUPPORTED_PAIRS = PAIRS
 TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
-ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
+ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
@@ -140,12 +131,13 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
     """Shadow-only market analysis using existing candles and fresh in-memory caches."""
     if direction not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
-    shadow_enabled = (
-        os.environ.get("QAWI_AI_SHADOW_ENABLED", "0")
-        if os.environ.get("ZAQORA_UNIFIED_MODE") == "1"
-        else os.environ.get("QAWI_AI_SHADOW_ENABLED")
-        or os.environ.get("AI_SHADOW_ENABLED", "0")
-    )
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+        shadow_enabled = engine_env_get("QAWI_AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
+    else:
+        shadow_enabled = (
+            engine_env_get("QAWI_AI_SHADOW_ENABLED", "", _ENGINE_ENV)
+            or engine_env_get("AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
+        )
     if shadow_enabled.strip() != "1":
         return None
 
@@ -967,19 +959,14 @@ async def post_shutdown(app) -> None:
     outbox_task = _OUTBOX_TASK
     _OUTBOX_TASK = None
     try:
-        if outbox_task is not None and not outbox_task.done():
-            outbox_task.cancel()
-        if outbox_task is not None:
-            try:
-                await outbox_task
-            except asyncio.CancelledError:
-                pass
-        pending = tuple(_BG_TASKS)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await cancel_and_wait(
+            (outbox_task, *_BG_TASKS),
+            engine="Forex",
+            timeout=15.0,
+            cancel=(outbox_task,),
+        )
     finally:
         shutdown_tracker()
-
 
 def main() -> None:
     if _unified_dry_run_enabled():

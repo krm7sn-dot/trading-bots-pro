@@ -10,17 +10,21 @@ import datetime as dt
 import json
 import math
 import os
+from unified_bot.config import current_engine_environment, engine_env_get
 import sqlite3
 
 _ENGINE_PREFIX = "QAWI"
+_ENGINE_ENV = current_engine_environment("forex")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
-    """Prefer per-engine settings; legacy shared settings apply only standalone."""
+    """Read this engine's immutable settings snapshot."""
     key = f"{_ENGINE_PREFIX}_{name}"
-    if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
-        return os.environ.get(key, default)
-    return os.environ.get(key) or os.environ.get(name, default)
+    if key in _ENGINE_ENV:
+        return str(_ENGINE_ENV[key])
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+        return default
+    return engine_env_get(name, default, _ENGINE_ENV)
 
 
 def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:

@@ -9,7 +9,7 @@ def test_gold_broadcast_requires_independent_explicit_opt_in():
 
     assert "GOLD_AUTO_SCANNER_ENABLED=0" in env
     assert "GOLD_BROADCAST_ENABLED=0" in env
-    assert 'os.environ.get("GOLD_BROADCAST_ENABLED", "0")' in source
+    assert 'engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV)' in source
     assert "if not BROADCAST_ENABLED:" in source
     assert 'Gold signal detected; broadcast is disabled by configuration.' in source
 

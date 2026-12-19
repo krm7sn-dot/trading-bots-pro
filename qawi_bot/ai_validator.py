@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from unified_bot.config import current_engine_environment, engine_env_get
 from pathlib import Path
 import threading
 import time
@@ -11,16 +12,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 
 _ENGINE_PREFIX = "QAWI"
+_ENGINE_ENV = current_engine_environment("forex")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
-    """Keep AI shadow controls independent when both engines share a process."""
-    key = f"{_ENGINE_PREFIX}_{name}"
-    if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
-        return os.environ.get(key, default)
-    return os.environ.get(key) or os.environ.get(name, default)
+    """Read an engine-specific setting, with legacy fallback only in standalone mode."""
+    prefixed_name = f"{_ENGINE_PREFIX}_{name}"
+    if prefixed_name in _ENGINE_ENV:
+        return engine_env_get(prefixed_name, default, _ENGINE_ENV)
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1":
+        return engine_env_get(name, default, _ENGINE_ENV)
+    return default
 
 
 VALID_SIGNALS = {"CALL", "PUT", "WAIT"}
@@ -80,25 +85,9 @@ def _extract_result(payload: dict) -> dict | None:
 
 
 def _request_with_retries(request: urllib.request.Request) -> dict:
+    """Compatibility wrapper; shared coordinator owns pacing, dedup and circuit state."""
     SafetyGate.require_ai_provider()
-    for attempt in range(_MAX_ATTEMPTS):
-        try:
-            with urllib.request.urlopen(
-                request, timeout=_TIMEOUT_SECONDS
-            ) as response:
-                return json.loads(response.read().decode("utf-8"))
-
-        except urllib.error.HTTPError as exc:
-            if exc.code not in _RETRY_HTTP_CODES or attempt == _MAX_ATTEMPTS - 1:
-                raise
-
-        except (urllib.error.URLError, TimeoutError, OSError):
-            if attempt == _MAX_ATTEMPTS - 1:
-                raise
-
-        time.sleep(_RETRY_DELAYS[attempt])
-
-    raise RuntimeError("Gemini request attempts exhausted")
+    return request_json("gemini", request, timeout=_TIMEOUT_SECONDS)
 
 
 
@@ -135,7 +124,7 @@ def analyze_market_with_gemini(
         })
         return None
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
     if not api_key:
         _audit({
             "symbol": symbol,
@@ -151,9 +140,7 @@ def analyze_market_with_gemini(
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("empty_market_prompt")
 
-        model = os.environ.get(
-            "GEMINI_MODEL", "gemini-3.8-flash"
-        ).strip() or "gemini-3.8-flash"
+        model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
 
         endpoint = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -238,7 +225,7 @@ def verify_signal_with_gemini(
     if direction == "WAIT" or _engine_setting("AI_SHADOW_ENABLED", "0").strip() != "1":
         return direction
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
     if not api_key:
         _audit({
             "symbol": symbol, "timeframe": tf, "signal": direction,
@@ -246,9 +233,7 @@ def verify_signal_with_gemini(
         })
         return direction
 
-    model = os.environ.get(
-        "GEMINI_MODEL", "gemini-3.8-flash"
-    ).strip() or "gemini-3.8-flash"
+    model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
 
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"

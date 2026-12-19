@@ -488,7 +488,7 @@ def test_forex_shutdown_waits_for_background_tasks_before_tracker_close(monkeypa
 def test_real_engine_build_requires_market_data_key(monkeypatch):
     from unified_bot import application as unified_application
 
-    monkeypatch.setattr(unified_application, "load_root_environment", lambda: None)
+    monkeypatch.setattr(unified_application, "load_root_environment", lambda: {})
     monkeypatch.delenv("TD_API_KEY", raising=False)
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
     with pytest.raises(ValueError, match="TD_API_KEY"):
@@ -538,7 +538,10 @@ def test_unified_dry_run_main_never_starts_polling(monkeypatch):
             raise AssertionError("polling must not start in dry-run mode")
 
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
-    monkeypatch.setattr(unified_application, "build_application", lambda: PollingMustNotStart())
+    monkeypatch.setattr(
+        unified_application, "build_application",
+        lambda **kwargs: PollingMustNotStart(),
+    )
     unified_application.main()
 
 
@@ -601,3 +604,111 @@ def test_unified_health_rejects_non_admin():
     asyncio.run(health_handler(update, FakeContext(), engines, 77))
     assert engines.gold.calls == []
     assert engines.forex.calls == []
+
+
+def test_unified_application_rejects_resolved_database_path_collision(tmp_path):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unified_bot.application import _validate_engine_database_paths
+
+    shared = tmp_path / "shared.sqlite3"
+    engines = SimpleNamespace(
+        gold=SimpleNamespace(DB_PATH=shared),
+        forex=SimpleNamespace(DB_PATH=shared.parent / "." / shared.name),
+    )
+    with pytest.raises(ValueError, match="must resolve to different files"):
+        _validate_engine_database_paths(engines)
+
+
+
+def test_engine_config_scopes_are_immutable_and_do_not_mutate_process_environment(tmp_path):
+    from unified_bot.config import (
+        EngineConfig, engine_environment_scope, current_engine_environment,
+        load_engine_config, load_root_environment,
+    )
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ROOT_ONLY=from-file\n", encoding="utf-8")
+    before = dict(os.environ)
+    root = load_root_environment(env_file)
+    assert root["ROOT_ONLY"] == "from-file"
+    assert dict(os.environ) == before
+
+    base = {
+        "ADMIN_ID": "77",
+        "TD_API_KEY": "test-key",
+        "GOLD_AI_SHADOW_ENABLED": "1",
+        "QAWI_AI_SHADOW_ENABLED": "0",
+        "ZAQORA_UNIFIED_MODE": "1",
+    }
+    gold = load_engine_config("gold", base)
+    forex = load_engine_config("forex", base)
+    assert gold.values["ZAQORA_ENGINE_NAME"] == "gold"
+    assert forex.values["ZAQORA_ENGINE_NAME"] == "forex"
+    assert gold.values["GOLD_AI_SHADOW_ENABLED"] == "1"
+    assert forex.values["QAWI_AI_SHADOW_ENABLED"] == "0"
+
+    with engine_environment_scope(gold):
+        assert current_engine_environment()["ZAQORA_ENGINE_NAME"] == "gold"
+    with engine_environment_scope(forex):
+        assert current_engine_environment()["ZAQORA_ENGINE_NAME"] == "forex"
+    assert dict(os.environ) == before
+
+
+def test_real_unified_build_keeps_process_environment_unchanged_and_isolates_engines():
+    script = """
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+before = dict(os.environ)
+from unified_bot.application import build_application
+app = build_application()
+assert dict(os.environ) == before
+assert "ZAQORA_UNIFIED_MODE" not in os.environ
+from gold_bot import gold_bot as gold
+from qawi_bot import signal_bot as forex
+from gold_bot.ai_validator import _engine_setting as gold_ai
+from qawi_bot.ai_validator import _engine_setting as forex_ai
+from gold_bot.signal_tracker import DB_PATH as gold_db
+from qawi_bot.signal_tracker import DB_PATH as forex_db
+assert gold.ADMIN_ID == 77 and forex.ADMIN_ID == 77
+assert gold_db == Path(os.environ["GOLD_SIGNAL_DB_PATH"]).resolve()
+assert forex_db == Path(os.environ["QAWI_SIGNAL_DB_PATH"]).resolve()
+assert gold_db != forex_db
+assert gold_ai("AI_SHADOW_ENABLED", "0") == "1"
+assert forex_ai("AI_SHADOW_ENABLED", "0") == "0"
+assert app.running is False
+print("isolated_engine_config_without_global_env_mutation=True")
+"""
+    env = os.environ.copy()
+    for key in (
+        "ZAQORA_BOT_TOKEN", "ADMIN_ID", "TD_API_KEY", "UNIFIED_DRY_RUN",
+        "SIGNAL_DB_PATH", "GOLD_SIGNAL_DB_PATH", "QAWI_SIGNAL_DB_PATH",
+        "ZAQORA_UNIFIED_MODE", "GOLD_AI_SHADOW_ENABLED",
+        "QAWI_AI_SHADOW_ENABLED", "AI_SHADOW_ENABLED",
+    ):
+        env.pop(key, None)
+    env.update({
+        "ZAQORA_BOT_TOKEN": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        "ADMIN_ID": "77",
+        "TD_API_KEY": "test-only-key",
+        "UNIFIED_DRY_RUN": "1",
+        "GOLD_SIGNAL_DB_PATH": str(ROOT / "tmp-gold-isolated.sqlite3"),
+        "QAWI_SIGNAL_DB_PATH": str(ROOT / "tmp-forex-isolated.sqlite3"),
+        "GOLD_AI_SHADOW_ENABLED": "1",
+        "QAWI_AI_SHADOW_ENABLED": "0",
+        "AI_SHADOW_ENABLED": "1",
+    })
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(ROOT)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=True,
+    )
+    assert "isolated_engine_config_without_global_env_mutation=True" in result.stdout
