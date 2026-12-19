@@ -997,6 +997,7 @@ def test_forex_engine_has_independent_api_and_requires_62_ltf_candles():
     assert any("H4" in note for note in enough_result.get("notes", []))
 
 def test_tracker_network_errors_never_log_api_keys(monkeypatch, caplog, tmp_path):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import logging
     import urllib.error
 
@@ -1323,6 +1324,7 @@ def test_forex_menu_only_exposes_risk_supported_pairs():
 
 
 def test_news_radar_cache_freshness_and_failed_feeds(monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     from types import SimpleNamespace
 
     for bot in ("gold_bot", "qawi_bot"):
@@ -1379,6 +1381,7 @@ def test_news_radar_cache_freshness_and_failed_feeds(monkeypatch):
 
 
 def test_calendar_fail_closed_gold_and_forex(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import urllib.error
 
     forex = load("forex_calendar_fail_closed_test", ROOT / "qawi_bot" / "forex_news.py")
@@ -1403,6 +1406,7 @@ def test_calendar_fail_closed_gold_and_forex(tmp_path, monkeypatch):
 
 
 def test_valid_empty_calendar_is_available_for_gold_and_forex(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import json
 
     class Response:
@@ -1431,6 +1435,7 @@ def test_valid_empty_calendar_is_available_for_gold_and_forex(tmp_path, monkeypa
 
 
 def test_calendars_reject_only_invalid_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import json
 
     class Response:
@@ -1499,6 +1504,7 @@ def test_forex_calendar_danger_uses_elapsed_time_across_midnight(monkeypatch):
 
 
 def test_news_radar_joins_headlines_with_real_newlines(monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     from email.utils import formatdate
     import time
 
@@ -1529,6 +1535,7 @@ def test_news_radar_joins_headlines_with_real_newlines(monkeypatch):
 
 
 def test_calendars_reject_mixed_rows_and_accept_valid_unmatched(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     import json
 
     valid = {"country": "CNY", "impact": "High", "title": "Other event",
