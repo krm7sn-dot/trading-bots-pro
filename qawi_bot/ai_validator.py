@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from unified_bot.config import current_engine_environment, engine_env_get
 from pathlib import Path
 import threading
 import time
@@ -14,14 +15,14 @@ from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 
 _ENGINE_PREFIX = "QAWI"
+_ENGINE_ENV = current_engine_environment()
 
 
 def _engine_setting(name: str, default: str = "") -> str:
-    """Keep AI shadow controls independent when both engines share a process."""
-    key = f"{_ENGINE_PREFIX}_{name}"
-    if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
-        return os.environ.get(key, default)
-    return os.environ.get(key) or os.environ.get(name, default)
+    """Read this engine's immutable settings snapshot."""
+    return engine_env_get(f"{_ENGINE_PREFIX}_{name}", default, _ENGINE_ENV) or (
+        engine_env_get(name, default, _ENGINE_ENV) if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1" else default
+    )
 
 
 VALID_SIGNALS = {"CALL", "PUT", "WAIT"}
@@ -120,7 +121,7 @@ def analyze_market_with_gemini(
         })
         return None
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
     if not api_key:
         _audit({
             "symbol": symbol,
@@ -136,9 +137,7 @@ def analyze_market_with_gemini(
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("empty_market_prompt")
 
-        model = os.environ.get(
-            "GEMINI_MODEL", "gemini-3.8-flash"
-        ).strip() or "gemini-3.8-flash"
+        model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
 
         endpoint = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -231,9 +230,7 @@ def verify_signal_with_gemini(
         })
         return direction
 
-    model = os.environ.get(
-        "GEMINI_MODEL", "gemini-3.8-flash"
-    ).strip() or "gemini-3.8-flash"
+    model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
 
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
