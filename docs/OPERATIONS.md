@@ -31,6 +31,7 @@ Use `/stats` for signal outcome summaries. Signal outcome tracking is not a brok
 
 - Signal persistence and recipient delivery intents are committed in one SQLite transaction.
 - The running standalone application drains a bounded batch after enqueue and runs a lifecycle-managed worker to retry due deliveries and recover expired leases.
+- Dispatchers renew every still-owned lease while a batch is being sent, preventing slow Telegram sends or later items in a sequential batch from expiring and being claimed by another worker. Expired leases cannot be revived by a stale owner.
 - Failed text deliveries use exponential retry and eventually enter the dead-letter state after the configured attempt limit.
 - Delivery is **at least once**, not exactly once. If Telegram accepts a message and the process crashes before the local acknowledgement commits, the message can be sent again after recovery.
 - Review the `/health` pending and dead counts. Do not delete or edit Outbox rows manually while the bot is running.
