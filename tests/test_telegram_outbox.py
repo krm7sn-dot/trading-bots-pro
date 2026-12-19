@@ -188,3 +188,36 @@ def test_failed_media_delivery_is_retried_not_marked_delivered(
     assert state == "pending"
     assert attempts == 1
     assert last_error == "RuntimeError"
+
+
+def test_optional_media_failure_does_not_block_durable_signal_text(
+    monkeypatch, tmp_path
+):
+    import sqlite3
+    from unified_bot.outbox import enqueue
+
+    class StickerFailureBot(FakeBot):
+        async def send_sticker(self, **kwargs):
+            raise RuntimeError("Telegram media unavailable")
+
+    monkeypatch.setattr(
+        telegram_outbox.SafetyGate, "require_telegram_send", lambda: None
+    )
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "signal-with-optional-media", {
+        "messages": [
+            {"kind": "sticker", "chat_id": 123, "file_id": "sticker-id"},
+            {"kind": "text", "chat_id": 123, "text": "CALL signal"},
+        ]
+    })
+
+    result = asyncio.run(
+        telegram_outbox.dispatch_telegram_outbox(str(db), StickerFailureBot())
+    )
+
+    assert result == {"claimed": 1, "delivered": 1, "retried": 0}
+    with sqlite3.connect(db) as conn:
+        state = conn.execute(
+            "SELECT state FROM delivery_outbox"
+        ).fetchone()[0]
+    assert state == "delivered"
