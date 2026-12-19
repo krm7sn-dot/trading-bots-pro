@@ -21,6 +21,7 @@ _TIMEFRAME_SECONDS = {
     "15m": 900, "15min": 900, "30m": 1800, "30min": 1800,
     "1h": 3600, "1H": 3600, "4h": 14400, "4H": 14400,
     "1d": 86400, "1day": 86400, "1w": 604800, "1week": 604800,
+    "1month": 2592000,
 }
 
 
@@ -127,36 +128,66 @@ def _timestamp(value: Any) -> float | None:
     try:
         parsed = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            baghdad_tz = dt.timezone(dt.timedelta(hours=3))
+            parsed = parsed.replace(tzinfo=baghdad_tz)
         return parsed.timestamp()
     except (ValueError, OverflowError):
         return None
 
 
-def _normalize_headlines(items: Any, limit: int = 8) -> list[dict]:
-    if isinstance(items, str):
-        items = items.splitlines()
+def _normalize_headlines(
+    items: Any, now_ts: float, limit: int = 8
+) -> list[dict]:
     if not isinstance(items, (list, tuple)):
         return []
+
     output = []
     seen = set()
+
     for item in items:
-        if isinstance(item, str):
-            title, source, published = item.strip().lstrip("-• ").strip(), None, None
-        elif isinstance(item, dict):
-            title = str(item.get("title") or "").strip()
-            source = str(item.get("source") or "").strip()[:80] or None
-            published = _timestamp(item.get("published_at") or item.get("timestamp"))
-        else:
+        if not isinstance(item, dict):
             continue
-        title = title[:300]
+
+        title = str(item.get("title") or "").strip()[:300]
+        source = str(item.get("source") or "").strip()[:120]
+        published = _timestamp(item.get("published_at"))
+        fetched = _timestamp(item.get("fetched_at"))
+
+        if not title or not source:
+            continue
+        if published is None or fetched is None:
+            continue
+
+        publication_age = now_ts - published
+        fetch_age = now_ts - fetched
+
+        if publication_age < -300 or publication_age > 21600:
+            continue
+        if fetch_age < -300 or fetch_age >= 180:
+            continue
+        if published > fetched + 300:
+            continue
+
         key = title.casefold()
-        if not title or key in seen:
+        if key in seen:
             continue
         seen.add(key)
-        output.append({"title": title, "source": source, "published_at": published})
+
+        output.append({
+            "title": title,
+            "source": source,
+            "published_at": published,
+            "published_at_utc": dt.datetime.fromtimestamp(
+                published, dt.timezone.utc
+            ).isoformat(),
+            "fetched_at": fetched,
+            "age_seconds": max(0, int(publication_age)),
+            "freshness_status": "fresh",
+        })
+
         if len(output) >= limit:
             break
+
     return output
 
 
@@ -185,6 +216,42 @@ def _normalize_events(items: Any, currencies: set[str], now_ts: float, limit: in
     return output[:limit]
 
 
+
+def _validate_candle_series(candles: Any, timeframe: str, now_ts: float):
+    """Fail closed on missing, unordered, duplicate, stale or future candles."""
+    seconds = _TIMEFRAME_SECONDS.get(str(timeframe))
+    if seconds is None:
+        return False, "unsupported_timeframe"
+
+    if not isinstance(candles, (list, tuple)) or len(candles) < 3:
+        return False, "insufficient_candles"
+
+    timestamps = []
+    for candle in candles:
+        if not isinstance(candle, dict):
+            return False, "invalid_candle"
+        ts = _timestamp(candle.get("datetime") or candle.get("date"))
+        if ts is None:
+            return False, "missing_candle_timestamp"
+        timestamps.append(ts)
+
+    if any(b <= a for a, b in zip(timestamps, timestamps[1:])):
+        return False, "unordered_or_duplicate_candles"
+
+    # The provider's final candle is still forming; validate the penultimate.
+    closed_ts = timestamps[-2]
+    age = now_ts - closed_ts
+
+    if age < -60:
+        return False, "future_closed_candle"
+
+    if age > seconds * 2 + 60:
+        return False, "stale_closed_candle"
+
+    return True, "fresh"
+
+
+
 def build_market_snapshot(
     symbol: str,
     timeframe: str,
@@ -195,23 +262,39 @@ def build_market_snapshot(
     headlines: Any = None,
     calendar_events: Any = None,
     now_ts: float | None = None,
-) -> dict:
-    """Build a bounded, deterministic snapshot; never invent missing market data."""
+    htf_timeframe: str = "4h",
+) -> dict | None:
+    """Build a bounded snapshot only when both candle series are fresh."""
     now = float(now_ts if now_ts is not None else dt.datetime.now(dt.timezone.utc).timestamp())
+
+    ltf_ok, ltf_reason = _validate_candle_series(ltf_candles, timeframe, now)
+    htf_ok, htf_reason = _validate_candle_series(
+        htf_candles, htf_timeframe, now
+    )
+
+    # AI is skipped only. This function never changes the technical signal.
+    if not ltf_ok or not htf_ok:
+        return None
+
     ltf = _closed_candles(ltf_candles)
     htf = _closed_candles(htf_candles)
-    seconds = _TIMEFRAME_SECONDS.get(str(timeframe), 0)
-    last_ts = _timestamp(ltf[-1].get("datetime")) if ltf else None
-    stale_after = max(seconds * 3, 900) if seconds else None
-    stale = bool(last_ts is not None and stale_after and now - last_ts > stale_after)
+
+    if not ltf or not htf:
+        return None
+
     currencies = _symbol_currencies(symbol)
     events = _normalize_events(calendar_events, currencies, now)
     high_events = [event for event in events if event["impact"] == "high"]
-    event_risk = "high" if any(abs(event["minutes_from_now"]) <= 30 for event in high_events) else (
-        "medium" if high_events or any(event["impact"] == "medium" for event in events) else (
-            "low" if events else "unknown"
-        )
+
+    fresh_headlines = _normalize_headlines(headlines, now)
+
+    event_risk = (
+        "high" if any(abs(event["minutes_from_now"]) <= 30 for event in high_events)
+        else "medium" if high_events or any(event["impact"] == "medium" for event in events)
+        else "low" if events
+        else "unknown"
     )
+
     return {
         "schema_version": 1,
         "symbol": str(symbol)[:20],
@@ -220,20 +303,24 @@ def build_market_snapshot(
         "market_data": {
             "ltf": _indicators(ltf),
             "htf": _indicators(htf),
-            "ltf_stale": stale,
-            "ltf_timestamp_available": last_ts is not None,
+            "ltf_stale": False,
+            "ltf_timestamp_available": True,
+            "htf_timestamp_available": True,
         },
         "technical_report": str(technical_report or "")[:2500],
-        "news_headlines": _normalize_headlines(headlines),
+        "news_headlines": fresh_headlines,
         "economic_events": events,
         "event_risk": event_risk,
         "data_quality": {
             "ltf_closed_bars": len(ltf),
             "htf_closed_bars": len(htf),
-            "missing_ltf": not bool(ltf),
-            "missing_htf": not bool(htf),
-            "stale_ltf": stale,
-            "headline_timestamps_may_be_missing": True,
+            "missing_ltf": False,
+            "missing_htf": False,
+            "stale_ltf": False,
+            "ltf_freshness": ltf_reason,
+            "htf_freshness": htf_reason,
+            "headline_timestamps_may_be_missing": False,
+            "fresh_headline_count": len(fresh_headlines),
         },
     }
 
@@ -278,13 +365,13 @@ def validate_gemini_analysis(value: Any) -> dict | None:
     }
     if set(value) != required:
         return None
-    if value["market_regime"] not in VALID_REGIMES:
+    if not isinstance(value["market_regime"], str) or value["market_regime"] not in VALID_REGIMES:
         return None
-    if value["directional_bias"] not in VALID_BIASES:
+    if not isinstance(value["directional_bias"], str) or value["directional_bias"] not in VALID_BIASES:
         return None
-    if value["signal_assessment"] not in VALID_ASSESSMENTS:
+    if not isinstance(value["signal_assessment"], str) or value["signal_assessment"] not in VALID_ASSESSMENTS:
         return None
-    if value["event_risk"] not in VALID_EVENT_RISK:
+    if not isinstance(value["event_risk"], str) or value["event_risk"] not in VALID_EVENT_RISK:
         return None
     confidence = value["confidence"]
     if isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100:
@@ -292,13 +379,13 @@ def validate_gemini_analysis(value: Any) -> dict | None:
     drivers = value["key_drivers"]
     if not isinstance(drivers, list) or len(drivers) > 5:
         return None
-    if any(not isinstance(item, str) or len(item) > 180 for item in drivers):
+    if any(not isinstance(item, str) or len(item) > 180 or not item.strip() for item in drivers):
         return None
     for field, limit in (
         ("bullish_scenario", 240), ("bearish_scenario", 240),
         ("invalidation_condition", 240), ("summary", 500),
     ):
-        if not isinstance(value[field], str) or len(value[field]) > limit:
+        if not isinstance(value[field], str) or len(value[field]) > limit or not value[field].strip():
             return None
     return {
         **value,

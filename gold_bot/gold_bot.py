@@ -3,7 +3,10 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from signal_tracker import DB_PATH, record_signal
 from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
-from ai_validator import verify_signal_with_gemini
+from ai_validator import analyze_market_with_gemini
+from market_intelligence import build_market_snapshot
+import news_filter as gold_news_filter
+import news_radar as gold_news_radar
 from telegram import ReplyKeyboardMarkup
 import os
 import json
@@ -175,7 +178,7 @@ def check_gold_psych_level(price: float) -> str:
         return f"📍 قرب مستوى نفسي فرعي ({nearest:.2f})"
     return "✅ بعيد عن المستويات النفسية (مساحة حركة مفتوحة)"
 
-def analyze_gold(mode: str) -> tuple[str, str]:
+def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
     mode = mode if mode == "1M" else mode.lower()
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
@@ -230,6 +233,13 @@ def analyze_gold(mode: str) -> tuple[str, str]:
             f"🎯 القرار الموحد: **{final_sig}**"
         )
         final_sig, report = _apply_gold_risk(final_sig, report)
+        if context_out is not None and final_sig in ("CALL", "PUT"):
+            context_out.update({
+                "timeframe": "5min",
+                "ltf": c_5m,
+                "htf": h4_candles,
+                "htf_timeframe": "4h",
+            })
         _CACHE[mode] = (now, final_sig, report)
         return final_sig, report
 
@@ -244,7 +254,9 @@ def analyze_gold(mode: str) -> tuple[str, str]:
     price = float(candles[-1]["close"])
     psych = check_gold_psych_level(price)
 
+    htf_candles = []
     if mode == "scalp":
+        htf_candles = candles
         res = MegaMarketAnalyzer(candles, candles).generate_scalping_signal()
         sig, conf, reasons_list = res["signal"], res["confidence"], res["reasons"]
     else:
@@ -266,8 +278,74 @@ def analyze_gold(mode: str) -> tuple[str, str]:
         f"📌 الإشارة: **{sig}**"
     )
     sig, report = _apply_gold_risk(sig, report)
+    if context_out is not None and sig in ("CALL", "PUT"):
+        context_out.update({
+            "timeframe": api_tf,
+            "ltf": candles,
+            "htf": htf_candles,
+            "htf_timeframe": api_tf if mode == "scalp" else htf_ref,
+        })
     _CACHE[mode] = (now, sig, report)
     return sig, report
+
+
+def _run_gold_market_ai(mode, signal, report, context):
+    """Read-only shadow analysis using fresh local caches only."""
+    if signal not in ("CALL", "PUT") or not isinstance(context, dict):
+        return None
+
+    try:
+        now_wall = time.time()
+        radar_cache = getattr(gold_news_radar, "_CACHE", {})
+        headlines = []
+        if isinstance(radar_cache, dict):
+            age = now_wall - float(radar_cache.get("ts", 0) or 0)
+            cached = radar_cache.get("headlines", [])
+            if 0 <= age < 180 and isinstance(cached, list):
+                headlines = cached[:8]
+
+        calendar_cache = getattr(gold_news_filter, "_CALENDAR_CACHE", {})
+        events = []
+        if isinstance(calendar_cache, dict):
+            age = time.monotonic() - float(calendar_cache.get("ts", 0) or 0)
+            cached = calendar_cache.get("events", [])
+            if 0 <= age < 1800 and isinstance(cached, list):
+                events = cached[:30]
+
+        snapshot = build_market_snapshot(
+            symbol="XAU/USD",
+            timeframe=context.get("timeframe", mode),
+            signal=signal,
+            technical_report=report,
+            ltf_candles=context.get("ltf"),
+            htf_candles=context.get("htf"),
+            htf_timeframe=context.get("htf_timeframe", "4h"),
+            headlines=headlines,
+            calendar_events=events,
+        )
+        analysis_tf = context.get("timeframe", mode)
+        return analyze_market_with_gemini(
+            "XAU/USD", analysis_tf, signal, snapshot
+        )
+    except Exception:
+        logging.exception("Gold shadow market analysis failed")
+        return None
+
+
+def _append_gold_ai_report(report, analysis):
+    if not isinstance(analysis, dict):
+        return report
+    return (
+        report
+        + "\n\n🧠 **تحليل AI (مراقبة فقط)**"
+        + f"\n• حالة السوق: {analysis['market_regime']}"
+        + f"\n• الميل: {analysis['directional_bias']}"
+        + f"\n• تقييم الإشارة: {analysis['signal_assessment']}"
+        + f"\n• الثقة التحليلية: {analysis['confidence']}% (ليست احتمال ربح)"
+        + f"\n• مخاطر الأحداث: {analysis['event_risk']}"
+        + f"\n• الملخص: {analysis['summary']}"
+    )
+
 
 def main_menu(chat_id: int = 0):
     radar_on = chat_id in SUBSCRIBERS
@@ -346,10 +424,17 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         tf_map = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1D", "1W": "1W", "1M": "1M"}
         if t in tf_map:
-            sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
+            news_chk = await asyncio.to_thread(check_gold_news_status, 20)
+            if news_chk.get("danger") or not news_chk.get("available", True):
+                await send_signal_with_sticker(
+                    context.bot, cid, "WAIT", news_chk.get("message", "⚠️ تعذر تأكيد التقويم الاقتصادي؛ أوقفت الإشارة احترازياً")
+                )
+                return
+            ai_context = {}
+            sig, report = await asyncio.to_thread(analyze_gold, tf_map[t], ai_context)
             if sig in ("CALL", "PUT"):
-                sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
-            if sig in ("CALL", "PUT"):
+                ai_result = await asyncio.to_thread(_run_gold_market_ai, tf_map[t], sig, report, ai_context)
+                report = _append_gold_ai_report(report, ai_result)
                 sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
                 if sig in ("CALL", "PUT"):
                     bg(record_signal, "Zaqora Gold", "XAU/USD", tf_map[t], sig, report, int(time.time()))
@@ -394,7 +479,7 @@ async def auto_scanner_loop(app):
 
             # 2. فلتر الحماية من الأخبار الحمراء (قبل وبعد الخبر بـ 20 دقيقة)
             news_chk = await asyncio.to_thread(check_gold_news_status, 20)
-            if news_chk.get("danger"):
+            if news_chk.get("danger") or not news_chk.get("available", True):
                 continue
 
             # 3. شرط توافق فريمين معاً (5m + 15m)
@@ -470,10 +555,18 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await query.answer("جاري تحليل الذهب...")
+    news_chk = await asyncio.to_thread(check_gold_news_status, 20)
+    if news_chk.get("danger") or not news_chk.get("available", True):
+        await send_signal_with_sticker(
+            context.bot, cid, "WAIT", news_chk.get("message", "⚠️ تعذر تأكيد التقويم الاقتصادي؛ أوقفت الإشارة احترازياً")
+        )
+        return
     mode = query.data.replace("gold_", "")
-    sig, report = await asyncio.to_thread(analyze_gold, mode)
+    ai_context = {}
+    sig, report = await asyncio.to_thread(analyze_gold, mode, ai_context)
     if sig in ('CALL', 'PUT'):
-        sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
+        ai_result = await asyncio.to_thread(_run_gold_market_ai, mode, sig, report, ai_context)
+        report = _append_gold_ai_report(report, ai_result)
     sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
     if sig in ('CALL', 'PUT'):

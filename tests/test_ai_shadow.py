@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_validator(bot, name):
+    import sys
+
+    bot_dir = str(ROOT / bot)
+    if bot_dir in sys.path:
+        sys.path.remove(bot_dir)
+    sys.path.insert(0, bot_dir)
+
     path = ROOT / bot / "ai_validator.py"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -100,3 +107,145 @@ def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch,
     records = [json.loads(line) for line in audit.read_text().splitlines()]
     assert [row["status"] for row in records] == ["invalid_response", "unavailable"]
     assert "private-url" not in audit.read_text()
+
+
+def _market_ai_payload():
+    return {
+        "market_regime": "trending",
+        "directional_bias": "bullish",
+        "signal_assessment": "supports",
+        "confidence": 78,
+        "event_risk": "low",
+        "key_drivers": ["EMA20 above EMA50"],
+        "bullish_scenario": "Price holds above support.",
+        "bearish_scenario": "Price breaks below support.",
+        "invalidation_condition": "Close below support.",
+        "summary": "Trend structure supports the current signal.",
+    }
+
+
+def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
+    monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    audit = tmp_path / "new-analyzer-off.log"
+    monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+
+    for bot in ("gold_bot", "qawi_bot"):
+        module = load_validator(bot, f"{bot}_new_analyzer_off")
+        monkeypatch.setattr(
+            module.urllib.request,
+            "urlopen",
+            lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("network called while shadow is off")
+            ),
+        )
+        assert module.analyze_market_with_gemini(
+            "EUR/USD", "5m", "CALL", {}
+        ) is None
+
+    assert not audit.exists()
+
+
+def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    audit = tmp_path / "new-analyzer-missing-key.log"
+    monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+
+    for bot in ("gold_bot", "qawi_bot"):
+        module = load_validator(bot, f"{bot}_new_analyzer_missing")
+        assert module.analyze_market_with_gemini(
+            "XAU/USD", "5m", "CALL", {}
+        ) is None
+
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert len(records) == 2
+    assert all(row["status"] == "unavailable" for row in records)
+    assert all(row["reason"] == "missing_api_key" for row in records)
+
+
+def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
+    audit = tmp_path / "new-analyzer-success.log"
+    monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+
+    response = {
+        "candidates": [{
+            "content": {
+                "parts": [{"text": json.dumps(_market_ai_payload())}]
+            }
+        }]
+    }
+
+    for bot, signal in (("gold_bot", "CALL"), ("qawi_bot", "PUT")):
+        module = load_validator(bot, f"{bot}_new_analyzer_success")
+        seen = {}
+
+        def fake_urlopen(request, timeout):
+            seen["timeout"] = timeout
+            seen["headers"] = dict(request.header_items())
+            seen["body"] = json.loads(request.data.decode())
+            return FakeResponse(response)
+
+        monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+
+        result = module.analyze_market_with_gemini(
+            "EUR/USD", "15m", signal, {"test": "snapshot"}
+        )
+
+        assert result is not None
+        assert result["signal_assessment"] == "supports"
+        assert result["confidence"] == 78
+        assert seen["timeout"] == 8
+        assert seen["headers"]["X-goog-api-key"] == "unit-test-key"
+        assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
+        assert signal in ("CALL", "PUT")
+
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert len(records) == 2
+    assert all(row["status"] == "completed" for row in records)
+    assert [row["signal"] for row in records] == ["CALL", "PUT"]
+
+
+def test_new_market_analyzer_invalid_response_and_network_failure(
+    monkeypatch, tmp_path
+):
+    import urllib.error
+
+    monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
+    audit = tmp_path / "new-analyzer-failures.log"
+    monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+
+    module = load_validator("gold_bot", "gold_new_analyzer_failures")
+
+    invalid_response = {
+        "candidates": [{
+            "content": {"parts": [{"text": json.dumps({"unexpected": "schema"})}]}
+        }]
+    }
+    monkeypatch.setattr(
+        module.urllib.request,
+        "urlopen",
+        lambda *a, **k: FakeResponse(invalid_response),
+    )
+    assert module.analyze_market_with_gemini(
+        "XAU/USD", "5m", "CALL", {}
+    ) is None
+
+    monkeypatch.setattr(
+        module,
+        "_request_with_retries",
+        lambda request: (_ for _ in ()).throw(TimeoutError("simulated timeout")),
+    )
+    assert module.analyze_market_with_gemini(
+        "XAU/USD", "5m", "PUT", {}
+    ) is None
+
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert [row["status"] for row in records] == [
+        "invalid_response", "unavailable"
+    ]
+    assert records[-1]["reason"] == "TimeoutError"
+    assert "simulated timeout" not in audit.read_text()
