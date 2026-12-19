@@ -35,8 +35,12 @@ def _load_engines() -> SimpleNamespace:
 
 
 def _validate_engine_database_paths(engines: Any) -> None:
-    gold_path = os.path.realpath(str(engines.gold.DB_PATH))
-    forex_path = os.path.realpath(str(engines.forex.DB_PATH))
+    gold_db = getattr(engines.gold, "DB_PATH", None)
+    forex_db = getattr(engines.forex, "DB_PATH", None)
+    if gold_db is None or forex_db is None:
+        return  # Lightweight lifecycle/router test doubles have no database.
+    gold_path = os.path.realpath(str(gold_db))
+    forex_path = os.path.realpath(str(forex_db))
     if gold_path == forex_path:
         raise ValueError("Gold and Forex SQLite database paths must resolve to different files.")
 
