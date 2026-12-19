@@ -183,11 +183,20 @@ def build_application(
     if token is None or admin_id is None:
         config = load_config()
         token = token or config.token
-        admin_id = admin_id or config.admin_id
-    if not token or not admin_id or int(admin_id) <= 0:
+        admin_id = config.admin_id if admin_id is None else admin_id
+    if not token or admin_id is None or int(admin_id) <= 0:
         raise ValueError("A bot token and positive admin ID are required.")
 
-    engines = engines or _load_engines()
+    # Existing engine handlers retain their own authorization guards. Propagate
+    # the unified admin identity before importing either module so both guards
+    # enforce exactly the same principal as the shared router.
+    admin_id = int(admin_id)
+    os.environ["ADMIN_ID"] = str(admin_id)
+
+    if engines is None:
+        if not os.environ.get("TD_API_KEY", "").strip():
+            raise ValueError("TD_API_KEY is required to load the trading engines.")
+        engines = _load_engines()
 
     async def post_init(app: Application) -> None:
         await _start_engines(app, engines)
