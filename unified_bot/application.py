@@ -18,6 +18,7 @@ from telegram.ext import (
 )
 
 from unified_bot.config import load_config, load_root_environment, parse_bool
+from unified_bot.safety import SafetyGate
 
 
 def _is_admin(update: Update, admin_id: int) -> bool:
@@ -145,12 +146,13 @@ async def _route_stats(
 
 
 async def _start_engines(app: Application, engines: Any) -> None:
+    # Register each engine for rollback before invoking its initializer: a
+    # failing post_init may already have allocated tasks, DB handles or clients.
     started = []
     try:
-        await engines.gold.post_init(app)
-        started.append(engines.gold)
-        await engines.forex.post_init(app)
-        started.append(engines.forex)
+        for engine in (engines.gold, engines.forex):
+            started.append(engine)
+            await engine.post_init(app)
     except Exception:
         for engine in reversed(started):
             try:
@@ -193,7 +195,7 @@ def build_application(
     admin_id = int(admin_id)
     os.environ["ADMIN_ID"] = str(admin_id)
 
-    dry_run = parse_bool(os.environ.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN")
+    dry_run = SafetyGate.dry_run_enabled()
 
     if engines is None:
         if not os.environ.get("TD_API_KEY", "").strip():
@@ -267,6 +269,7 @@ def main() -> None:
         print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
         return
     print("Zaqora Trading unified Telegram application is ready.")
+    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 
