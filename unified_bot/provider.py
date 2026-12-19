@@ -12,6 +12,7 @@ import hashlib
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -103,13 +104,17 @@ class ProviderCoordinator:
             if not isinstance(payload, dict):
                 raise ValueError("Provider response must be a JSON object.")
         except BaseException as exc:
+            # Always release coalesced waiters, including on process-level
+            # interrupts, but only transport failures should trip the circuit.
             with state.lock:
-                state.failures += 1
-                if state.failures >= self.failure_threshold:
-                    state.opened_until = self.clock() + self.cooldown
-                    state.failures = 0
+                if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
+                    state.failures += 1
+                    if state.failures >= self.failure_threshold:
+                        state.opened_until = self.clock() + self.cooldown
+                        state.failures = 0
                 state.inflight.pop(key, None)
-                future.set_exception(exc)
+                if not future.done():
+                    future.set_exception(exc)
             raise
         else:
             with state.lock:
