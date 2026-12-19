@@ -226,6 +226,7 @@ def test_lifecycle_starts_and_stops_both_engines_without_polling():
 
 def test_application_registers_one_router_and_engine_commands(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    monkeypatch.setenv("ADMIN_ID", "1")
     engines = _engines()
     app = build_application(
         token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
@@ -309,12 +310,18 @@ from pathlib import Path
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
 from unified_bot.application import build_application
+import os
+os.environ["TD_API_KEY"] = "test-only-key"
 app = build_application(
     token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
     admin_id=77,
 )
+from gold_bot import gold_bot as gold
+from qawi_bot import signal_bot as forex
 from gold_bot.signal_tracker import DB_PATH as gold_db
 from qawi_bot.signal_tracker import DB_PATH as forex_db
+assert gold.ADMIN_ID == 77
+assert forex.ADMIN_ID == 77
 assert gold_db != forex_db
 assert app.running is False
 assert "gold_bot.gold_bot" in sys.modules
@@ -411,3 +418,16 @@ def test_forex_shutdown_waits_for_background_tasks_before_tracker_close(monkeypa
         assert lifecycle == ["stop"]
 
     asyncio.run(exercise())
+
+
+def test_real_engine_build_requires_market_data_key(monkeypatch):
+    from unified_bot import application as unified_application
+
+    monkeypatch.setattr(unified_application, "load_root_environment", lambda: None)
+    monkeypatch.delenv("TD_API_KEY", raising=False)
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    with pytest.raises(ValueError, match="TD_API_KEY"):
+        unified_application.build_application(
+            token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+            admin_id=77,
+        )
