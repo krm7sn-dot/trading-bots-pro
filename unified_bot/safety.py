@@ -6,6 +6,7 @@ polling startup must consult this gate before doing work.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 
 class SafetyGateBlocked(RuntimeError):
@@ -16,10 +17,16 @@ class SafetyGate:
     ENV_NAME = "UNIFIED_DRY_RUN"
     TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
     FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+    _default_environment: Mapping[str, str] | None = None
+
+    @classmethod
+    def configure_environment(cls, environ: Mapping[str, str] | None) -> None:
+        """Set an explicit application config snapshot without changing os.environ."""
+        cls._default_environment = environ
 
     @classmethod
     def dry_run_enabled(cls, environ=None) -> bool:
-        env = os.environ if environ is None else environ
+        env = (cls._default_environment if cls._default_environment is not None else os.environ) if environ is None else environ
         raw = str(env.get(cls.ENV_NAME, "1")).strip().lower()
         if raw in cls.TRUE_VALUES:
             return True
