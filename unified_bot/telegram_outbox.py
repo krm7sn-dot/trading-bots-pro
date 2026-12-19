@@ -1,0 +1,121 @@
+"""Explicit Telegram adapter for the durable delivery outbox.
+
+This module never starts polling, workers, or network activity at import time.
+Call persist_signal_and_dispatch() from an already-running application handler.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable
+
+from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup
+
+from unified_bot.outbox import dispatch_pending
+from unified_bot.safety import SafetyGate
+from unified_bot.persistence import SignalPersistenceError
+
+
+def _markup_payload(markup: Any) -> dict[str, Any] | None:
+    if markup is None:
+        return None
+    if not hasattr(markup, "to_dict"):
+        raise TypeError("reply_markup must be a Telegram markup object")
+    value = markup.to_dict()
+    if not isinstance(value, dict):
+        raise TypeError("reply_markup serialization failed")
+    return value
+
+
+def telegram_message(
+    chat_id: int,
+    *,
+    text: str | None = None,
+    sticker: str | None = None,
+    photo: str | None = None,
+    reply_markup: Any = None,
+) -> dict[str, Any]:
+    """Build a minimal JSON-safe message description for an outbox item."""
+    if sum(value is not None for value in (text, sticker, photo)) != 1:
+        raise ValueError("exactly one Telegram message content is required")
+    message: dict[str, Any] = {"chat_id": int(chat_id)}
+    if text is not None:
+        message.update(kind="text", text=str(text))
+    elif sticker is not None:
+        message.update(kind="sticker", file_id=str(sticker))
+    else:
+        message.update(kind="photo", file_id=str(photo))
+    markup = _markup_payload(reply_markup)
+    if markup is not None:
+        message["reply_markup"] = markup
+    return message
+
+
+async def _send_message(bot: Any, message: dict[str, Any]) -> None:
+    SafetyGate.require_telegram_send()
+    kind = message.get("kind")
+    chat_id = int(message["chat_id"])
+    markup_data = message.get("reply_markup")
+    markup = None
+    if markup_data:
+        if "inline_keyboard" in markup_data:
+            markup = InlineKeyboardMarkup.de_json(markup_data, bot)
+        elif "keyboard" in markup_data:
+            markup = ReplyKeyboardMarkup.de_json(markup_data, bot)
+        else:
+            raise ValueError("unsupported Telegram reply markup")
+
+    if kind == "text":
+        await bot.send_message(
+            chat_id=chat_id, text=str(message["text"]), reply_markup=markup
+        )
+    elif kind == "sticker":
+        await bot.send_sticker(chat_id=chat_id, sticker=str(message["file_id"]))
+    elif kind == "photo":
+        await bot.send_photo(chat_id=chat_id, photo=str(message["file_id"]))
+    else:
+        raise ValueError("unsupported Telegram outbox message kind")
+
+
+async def dispatch_telegram_outbox(
+    db_path: str,
+    bot: Any,
+    *,
+    limit: int = 20,
+) -> dict[str, int]:
+    """Dispatch one bounded batch through the existing application's Bot."""
+    async def sender(payload: dict[str, Any]) -> None:
+        messages = payload.get("messages")
+        if not isinstance(messages, list) or not messages:
+            raise ValueError("outbox payload has no messages")
+        for message in messages:
+            if not isinstance(message, dict):
+                raise ValueError("invalid outbox message")
+            await _send_message(bot, message)
+
+    return await dispatch_pending(db_path, sender, limit=limit)
+
+
+async def persist_signal_and_dispatch(
+    recorder: Callable[..., bool],
+    db_path: str,
+    bot: Any,
+    *,
+    delivery_key: str,
+    messages: list[dict[str, Any]],
+    record_args: tuple[Any, ...],
+) -> dict[str, int]:
+    """Atomically record a signal and its recipient delivery before sending."""
+    payload = {"messages": messages}
+    try:
+        persisted = await asyncio.to_thread(
+            recorder, *record_args, outbox_items=[(delivery_key, payload)]
+        )
+    except Exception:
+        raise SignalPersistenceError(
+            "Signal persistence failed; delivery remains blocked"
+        ) from None
+    if persisted is not True:
+        raise SignalPersistenceError(
+            "Signal persistence was not confirmed; delivery remains blocked"
+        )
+    return await dispatch_telegram_outbox(db_path, bot)
