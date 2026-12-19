@@ -35,3 +35,48 @@ def test_gold_price_comparison_uses_shared_provider_coordinator(monkeypatch):
     assert result
     assert calls[0][0:2] == ("twelve_data", 8)
     assert "symbol=XAU%2FUSD" in calls[0][2]
+
+
+
+def test_forex_primary_candles_use_shared_provider_coordinator(monkeypatch):
+    module = importlib.import_module("qawi_bot.signal_bot")
+    calls = []
+    candles = [
+        {
+            "datetime": f"2026-12-20 00:{i:02d}:00",
+            "open": "1.1000",
+            "high": "1.1010",
+            "low": "1.0990",
+            "close": "1.1005",
+            "volume": "100",
+        }
+        for i in range(70)
+    ]
+    monkeypatch.setattr(module, "TD_KEY", "test-key")
+    monkeypatch.setattr(module, "_CACHE", {})
+    monkeypatch.setattr(
+        module,
+        "request_json",
+        lambda provider, request, *, timeout: (
+            calls.append((provider, timeout, request.full_url)) or {"values": candles}
+        ),
+    )
+    monkeypatch.setattr(module, "check_candle_freshness", lambda *args: (True, ""))
+    monkeypatch.setattr(module, "_fetch_h4_candles", lambda pair, now: candles[:20])
+    monkeypatch.setattr(module.fn, "is_pair_in_news_danger", lambda *args: False)
+
+    class _Analyzer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def evaluate_forex(self):
+            return {"signal": "WAIT", "confidence": 0, "notes": []}
+
+    monkeypatch.setattr(module, "ForexUltraEngine", _Analyzer)
+
+    direction, _ = module.get_signal("EUR/USD", "5min")
+
+    assert direction == "WAIT"
+    assert len(calls) == 1
+    assert calls[0][0:2] == ("twelve_data", 8)
+    assert "symbol=EUR%2FUSD" in calls[0][2]
