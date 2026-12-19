@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unified_bot.config import current_engine_environment, engine_env_get
 from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 from unified_bot.outbox import enqueue_in_transaction, init_outbox
@@ -20,32 +21,13 @@ from unified_bot.outbox import enqueue_in_transaction, init_outbox
 _PROJECT_DIR = Path(__file__).resolve().parent
 
 
-def _load_local_env():
-    candidates = [_PROJECT_DIR / ".env"]
-    if _PROJECT_DIR.name == "gold_bot":
-        candidates.append(Path.home() / "gold_bot" / ".gold_env")
-    for env_file in candidates:
-        if not env_file.exists():
-            continue
-        try:
-            for raw in env_file.read_text(encoding="utf-8").splitlines():
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip().strip(chr(34) + chr(39)))
-        except OSError:
-            logging.warning("Could not read environment file %s", env_file)
-
-
-if os.environ.get("ZAQORA_UNIFIED_MODE") != "1":
-    _load_local_env()
+_ENGINE_ENV = current_engine_environment()
 _DEFAULT_DB = _PROJECT_DIR / "data" / "signals.sqlite3"
 _DB_ENV = "GOLD_SIGNAL_DB_PATH"
-if os.environ.get("ZAQORA_UNIFIED_MODE") == "1":
-    _configured_db = os.environ.get(_DB_ENV)
+if True:
+    _configured_db = engine_env_get(_DB_ENV, "", _ENGINE_ENV)
 else:
-    _configured_db = os.environ.get(_DB_ENV) or os.environ.get("SIGNAL_DB_PATH")
+    _configured_db = os.environ.get(_DB_ENV) or engine_env_get("SIGNAL_DB_PATH", "", _ENGINE_ENV)
 DB_PATH = Path(_configured_db or str(_DEFAULT_DB)).expanduser().resolve()
 
 # Keep these aliases compatible with the timeframe names used by both bots.
@@ -101,7 +83,7 @@ def fetch_stats_snapshot():
 
 
 def _td_key() -> str:
-    return os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
+    return engine_env_get("TD_API_KEY", "", _ENGINE_ENV) or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
 
 
 def _expiry_timestamp(signal_ts: int, tf: str) -> int:
