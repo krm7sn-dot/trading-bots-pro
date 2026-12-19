@@ -1569,3 +1569,26 @@ def test_calendars_reject_mixed_rows_and_accept_valid_unmatched(tmp_path, monkey
     assert gold._CALENDAR_CACHE["available"] is True
     assert forex.fetch_forex_calendar(force_fresh=True) == []
     assert forex._MEM["available"] is True
+
+
+def test_signal_tracker_persistence_returns_success_only_after_sqlite_insert(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_outbox_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-outbox.sqlite3")
+        monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 2300.0)
+        monkeypatch.setattr(tracker, "_schedule_evaluation", lambda *args: True)
+
+        saved = tracker.record_signal("OutboxTest", "XAU/USD", "5m", "CALL", "persist first")
+        duplicate = tracker.record_signal("OutboxTest", "XAU/USD", "5m", "CALL", "duplicate")
+        with tracker._connection() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        assert saved is True
+        assert duplicate is True
+        assert count == 1
+
+        monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 0.0)
+        not_saved = tracker.record_signal("OutboxTest", "XAU/USD", "5m", "PUT", "no quote")
+        assert not_saved is False
