@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from unified_bot import telegram_outbox
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, **kwargs):
+        self.sent.append(("text", kwargs))
+
+    async def send_sticker(self, **kwargs):
+        self.sent.append(("sticker", kwargs))
+
+    async def send_photo(self, **kwargs):
+        self.sent.append(("photo", kwargs))
+
+
+def test_telegram_message_is_json_safe_and_requires_one_content():
+    payload = telegram_outbox.telegram_message(
+        123, text="CALL signal"
+    )
+    assert payload == {
+        "chat_id": 123,
+        "kind": "text",
+        "text": "CALL signal",
+    }
+    with pytest.raises(ValueError):
+        telegram_outbox.telegram_message(123, text="x", sticker="file-id")
+
+
+@pytest.mark.asyncio
+async def test_dispatch_telegram_outbox_sends_ordered_messages(monkeypatch, tmp_path):
+    bot = FakeBot()
+    captured = {}
+
+    async def fake_dispatch(db_path, sender, *, limit):
+        captured["db_path"] = db_path
+        captured["limit"] = limit
+        await sender({
+            "messages": [
+                {"kind": "sticker", "chat_id": 123, "file_id": "sticker-id"},
+                {"kind": "text", "chat_id": 123, "text": "CALL signal"},
+            ]
+        })
+        return {"claimed": 1, "delivered": 1, "retried": 0}
+
+    monkeypatch.setattr(telegram_outbox, "dispatch_pending", fake_dispatch)
+    monkeypatch.setattr(
+        telegram_outbox.SafetyGate, "require_telegram_send", lambda: None
+    )
+
+    result = await telegram_outbox.dispatch_telegram_outbox(
+        str(tmp_path / "signals.db"), bot, limit=5
+    )
+
+    assert result == {"claimed": 1, "delivered": 1, "retried": 0}
+    assert captured["limit"] == 5
+    assert [item[0] for item in bot.sent] == ["sticker", "text"]
+    assert bot.sent[0][1]["sticker"] == "sticker-id"
+
+
+@pytest.mark.asyncio
+async def test_persist_signal_enqueues_before_dispatch(monkeypatch, tmp_path):
+    calls = {}
+    bot = FakeBot()
+
+    def recorder(*args, outbox_items=None):
+        calls["args"] = args
+        calls["items"] = outbox_items
+        return True
+
+    async def fake_dispatch(db_path, active_bot, *, limit=20):
+        calls["dispatch"] = (db_path, active_bot)
+        return {"claimed": 1, "delivered": 1, "retried": 0}
+
+    monkeypatch.setattr(
+        telegram_outbox, "dispatch_telegram_outbox", fake_dispatch
+    )
+    message = telegram_outbox.telegram_message(123, text="persisted")
+    result = await telegram_outbox.persist_signal_and_dispatch(
+        recorder,
+        str(tmp_path / "signals.db"),
+        bot,
+        delivery_key="chat:123",
+        messages=[message],
+        record_args=("Gold", "XAU/USD", "5m", "CALL", "reason", 100),
+    )
+
+    assert result["delivered"] == 1
+    assert calls["args"] == ("Gold", "XAU/USD", "5m", "CALL", "reason", 100)
+    assert calls["items"][0][0] == "chat:123"
+    assert calls["items"][0][1]["messages"] == [message]
+    assert calls["dispatch"] == (str(tmp_path / "signals.db"), bot)
+
+
+@pytest.mark.asyncio
+async def test_persistence_failure_never_dispatches(monkeypatch, tmp_path):
+    dispatched = False
+
+    def recorder(*args, outbox_items=None):
+        return False
+
+    async def fake_dispatch(*args, **kwargs):
+        nonlocal dispatched
+        dispatched = True
+        return {}
+
+    monkeypatch.setattr(
+        telegram_outbox, "dispatch_telegram_outbox", fake_dispatch
+    )
+    with pytest.raises(telegram_outbox.SignalPersistenceError):
+        await telegram_outbox.persist_signal_and_dispatch(
+            recorder,
+            str(tmp_path / "signals.db"),
+            FakeBot(),
+            delivery_key="chat:123",
+            messages=[telegram_outbox.telegram_message(123, text="blocked")],
+            record_args=("Gold", "XAU/USD", "5m", "CALL"),
+        )
+    assert dispatched is False
