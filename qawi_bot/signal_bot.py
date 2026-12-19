@@ -131,12 +131,13 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
     """Shadow-only market analysis using existing candles and fresh in-memory caches."""
     if direction not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
-    shadow_enabled = (
-        engine_env_get("QAWI_AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
-        if True
-        else engine_env_get("QAWI_AI_SHADOW_ENABLED", "", _ENGINE_ENV)
-        or engine_env_get("AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
-    )
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+        shadow_enabled = engine_env_get("QAWI_AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
+    else:
+        shadow_enabled = (
+            engine_env_get("QAWI_AI_SHADOW_ENABLED", "", _ENGINE_ENV)
+            or engine_env_get("AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
+        )
     if shadow_enabled.strip() != "1":
         return None
 
