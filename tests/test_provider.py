@@ -190,9 +190,10 @@ def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch)
 
     monkeypatch.setattr(
         urllib.request, "urlopen",
-        lambda request, timeout: _Response({"recovered": True}),
+        lambda request, timeout: (calls.append(True) or _Response({"recovered": True})),
     )
     assert coordinator.request_json("gemini", _request(), timeout=1) == {"recovered": True}
+    assert len(calls) == 2
 
 
 def test_provider_coordinator_cleans_inflight_after_base_exception(monkeypatch):
