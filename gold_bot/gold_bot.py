@@ -2,6 +2,7 @@ import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
+from unified_bot.safety import SafetyGate
 from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
@@ -382,6 +383,7 @@ def main_menu(chat_id: int = 0):
 
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
+    SafetyGate.require_telegram_send()
     img_path = os.path.join(PROJECT_DIR, "images", f"{sig.lower()}.jpg")
     sent_media = False
     if os.path.exists(img_path):
@@ -530,12 +532,7 @@ async def auto_scanner_loop(app):
 
 
 def _unified_dry_run_enabled() -> bool:
-    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"", "0", "false", "no", "off"}:
-        return False
-    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+    return SafetyGate.dry_run_enabled()
 
 
 async def post_init(app):
@@ -587,6 +584,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
     query = update.callback_query
@@ -701,6 +699,7 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold (All 9 Timeframes) is running...")
+    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 
