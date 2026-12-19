@@ -439,6 +439,7 @@ def test_unified_config_parses_dry_run_strictly():
         "ADMIN_ID": "77",
         "TD_API_KEY": "test-market-key",
     }
+    assert load_config(base).dry_run is True
     assert load_config({**base, "UNIFIED_DRY_RUN": "1"}).dry_run is True
     assert load_config({**base, "UNIFIED_DRY_RUN": "false"}).dry_run is False
     with pytest.raises(ValueError, match="UNIFIED_DRY_RUN"):
@@ -492,3 +493,16 @@ def test_forex_standalone_main_exits_without_polling_in_dry_run(monkeypatch):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "true")
     monkeypatch.setattr(forex, "Application", None, raising=False)
     forex.main()
+
+
+def test_engine_startup_failure_rolls_back_partially_initialized_engine():
+    class FailingEngine(FakeEngine):
+        async def post_init(self, app):
+            self.lifecycle.append("partial-start")
+            raise RuntimeError("startup failed after partial allocation")
+
+    engines = SimpleNamespace(gold=FakeEngine(), forex=FailingEngine())
+    with pytest.raises(RuntimeError, match="startup failed"):
+        asyncio.run(_start_engines(object(), engines))
+    assert engines.gold.lifecycle == ["start", "stop"]
+    assert engines.forex.lifecycle == ["partial-start", "stop"]
