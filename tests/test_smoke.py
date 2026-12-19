@@ -1028,7 +1028,7 @@ def test_bot_network_failures_do_not_echo_exception_details():
     gold = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
     forex = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
 
-    assert 'logging.error("Twelve Data signal request failed (%s)", type(exc).__name__)' in forex
+    assert 'logging.error("Signal analysis/persistence failed (%s)", type(exc).__name__)' in forex
     assert 'logging.exception("Twelve Data signal request failed")' not in forex
     assert 'logging.warning("Signal media send failed: %s", exc)' not in forex
     assert 'تعذر تنزيل الصورة أو تحليلها. حاول بصورة أخرى.' in forex
