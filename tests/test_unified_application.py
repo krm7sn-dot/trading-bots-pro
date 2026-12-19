@@ -13,6 +13,7 @@ from unified_bot.application import (
     _start_engines,
     _stop_engines,
     build_application,
+    health_handler,
     route_callback,
     route_message,
     unified_start,
@@ -107,6 +108,9 @@ class FakeEngine:
 
     async def stats_cmd(self, update, context):
         self.calls.append(("stats", "engine"))
+
+    async def health_cmd(self, update, context):
+        self.calls.append(("health", "engine"))
 
     async def post_init(self, app):
         self.lifecycle.append("start")
@@ -240,7 +244,7 @@ def test_application_registers_one_router_and_engine_commands(monkeypatch):
         if hasattr(handler, "commands")
         for name in handler.commands
     }
-    assert {"start", "gold", "forex", "stats", "goldstats", "forexstats"} <= command_names
+    assert {"start", "gold", "forex", "stats", "health", "goldstats", "forexstats"} <= command_names
     assert sum(type(handler).__name__ == "CallbackQueryHandler" for handler in handlers) == 1
     assert sum(type(handler).__name__ == "MessageHandler" for handler in handlers) == 1
     assert app.running is False
@@ -569,3 +573,31 @@ def test_engine_startup_failure_rolls_back_partially_initialized_engine():
         asyncio.run(_start_engines(object(), engines))
     assert engines.gold.lifecycle == ["start", "stop"]
     assert engines.forex.lifecycle == ["partial-start", "stop"]
+
+
+def test_unified_health_routes_selected_engine_or_both(monkeypatch):
+    engines = _engines()
+    update = _update(message=FakeMessage())
+    context = FakeContext()
+
+    context.user_data["active_engine"] = "gold"
+    asyncio.run(health_handler(update, context, engines, 77))
+    assert engines.gold.calls == [("health", "engine")]
+    assert engines.forex.calls == []
+
+    context.user_data["active_engine"] = "forex"
+    asyncio.run(health_handler(update, context, engines, 77))
+    assert engines.forex.calls == [("health", "engine")]
+
+    context.user_data.pop("active_engine")
+    asyncio.run(health_handler(update, context, engines, 77))
+    assert engines.gold.calls == [("health", "engine"), ("health", "engine")]
+    assert engines.forex.calls == [("health", "engine"), ("health", "engine")]
+
+
+def test_unified_health_rejects_non_admin():
+    engines = _engines()
+    update = _update(user_id=999, message=FakeMessage())
+    asyncio.run(health_handler(update, FakeContext(), engines, 77))
+    assert engines.gold.calls == []
+    assert engines.forex.calls == []
