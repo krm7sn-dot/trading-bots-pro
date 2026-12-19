@@ -61,8 +61,6 @@ def test_internal_imports_are_qualified_to_the_owning_package():
                     assert node.level == 0 and node.module.startswith(package + "."), (
                         path.relative_to(ROOT), node.module, node.level
                     )
-                if node.module == package:
-                    assert all(alias.name in MODULES for alias in node.names) or True
 
 
 def test_both_entrypoints_use_package_qualified_duplicate_modules():
