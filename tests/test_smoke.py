@@ -278,8 +278,10 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
                 )
                 row_id = cursor.lastrowid
 
+            # _evaluate_after_expiry waits until expiry + 63 seconds.
+            # With the frozen clock at 10_000, use an already-due expiry.
             tracker._evaluate_after_expiry(
-                row_id, "TEST", "5m", direction, entry, 10_000
+                row_id, "TEST", "5m", direction, entry, 9_937
             )
             with tracker._connect() as conn:
                 row = conn.execute(
@@ -287,6 +289,24 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
                 ).fetchone()
             assert row[1] == expected, (bot, direction, entry, exit_price, row)
             assert row[0] == (exit_price if exit_price > 0 else None)
+
+
+def test_tracker_shutdown_interrupts_expiry_wait_for_both_trackers():
+    import threading
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_shutdown_wait_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        worker = threading.Thread(
+            target=tracker._evaluate_after_expiry,
+            args=(1, "TEST", "5m", "CALL", 100.0, 4_000_000_000),
+        )
+        worker.start()
+        tracker._tracker_shutdown_event.set()
+        worker.join(timeout=2)
+        assert not worker.is_alive(), f"{bot} expiry wait ignored shutdown"
 
 
 def test_sensitive_telegram_handlers_require_admin_guard():
