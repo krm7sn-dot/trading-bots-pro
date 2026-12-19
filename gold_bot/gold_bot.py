@@ -616,6 +616,7 @@ async def post_shutdown(app):
             (scanner_task, outbox_task, *_BG_TASKS),
             engine="Gold",
             timeout=15.0,
+            cancel=(scanner_task, outbox_task),
         )
     finally:
         shutdown_tracker()
