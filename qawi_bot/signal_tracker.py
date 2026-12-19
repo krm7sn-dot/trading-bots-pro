@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 from unified_bot.outbox import enqueue_in_transaction, init_outbox
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
@@ -166,8 +167,7 @@ def _fetch_td_live_price(symbol: str) -> float:
     url = "https://api.twelvedata.com/price?" + urllib.parse.urlencode({"symbol": sym, "apikey": key})
     req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = request_json("twelve_data", req, timeout=12)
         return float(data["price"]) if data.get("price") is not None else 0.0
     except Exception as exc:
         logging.warning("Twelve Data entry price fetch failed for %s (%s)", symbol, type(exc).__name__)
@@ -197,8 +197,7 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
     url = "https://api.twelvedata.com/time_series?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "TradingBot/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = request_json("twelve_data", req, timeout=15)
         values = data.get("values") if isinstance(data, dict) else None
         if not isinstance(values, list):
             logging.warning("Twelve Data returned no candle values for %s %s: %s", sym, tf, data.get("message", "unknown response"))
