@@ -52,6 +52,7 @@ def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
 TD_KEY = os.environ.get("TD_API_KEY", "")
 AUTO_SCANNER_ENABLED = os.environ.get("GOLD_AUTO_SCANNER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+BROADCAST_ENABLED = os.environ.get("GOLD_BROADCAST_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 STICKERS_PATH = os.path.join(PROJECT_DIR, "stickers.json")
