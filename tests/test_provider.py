@@ -91,3 +91,19 @@ def test_provider_coordinator_does_not_share_dedupe_between_providers(monkeypatc
     assert coordinator.request_json("gemini", _request(), timeout=1) == {"count": 1}
     assert coordinator.request_json("twelve_data", _request(), timeout=1) == {"count": 2}
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("provider", ["gemini", "twelve_data"])
+def test_public_provider_boundary_blocks_network_in_dry_run(monkeypatch, provider):
+    from unified_bot import provider as provider_module
+    from unified_bot.safety import SafetyGateBlocked
+
+    calls = []
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda *args, **kwargs: (calls.append(True) or _Response({"unexpected": True})),
+    )
+    with pytest.raises(SafetyGateBlocked):
+        provider_module.request_json(provider, _request(), timeout=1)
+    assert calls == []
