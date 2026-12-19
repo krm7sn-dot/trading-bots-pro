@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 
 _ENGINE_PREFIX = "QAWI"
 
@@ -80,25 +81,9 @@ def _extract_result(payload: dict) -> dict | None:
 
 
 def _request_with_retries(request: urllib.request.Request) -> dict:
+    """Compatibility wrapper; shared coordinator owns pacing, dedup and circuit state."""
     SafetyGate.require_ai_provider()
-    for attempt in range(_MAX_ATTEMPTS):
-        try:
-            with urllib.request.urlopen(
-                request, timeout=_TIMEOUT_SECONDS
-            ) as response:
-                return json.loads(response.read().decode("utf-8"))
-
-        except urllib.error.HTTPError as exc:
-            if exc.code not in _RETRY_HTTP_CODES or attempt == _MAX_ATTEMPTS - 1:
-                raise
-
-        except (urllib.error.URLError, TimeoutError, OSError):
-            if attempt == _MAX_ATTEMPTS - 1:
-                raise
-
-        time.sleep(_RETRY_DELAYS[attempt])
-
-    raise RuntimeError("Gemini request attempts exhausted")
+    return request_json("gemini", request, timeout=_TIMEOUT_SECONDS)
 
 
 
