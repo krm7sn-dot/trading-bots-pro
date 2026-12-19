@@ -15,6 +15,8 @@ import time
 import urllib.request
 from typing import Any
 
+from unified_bot.safety import SafetyGate
+
 
 class CircuitOpenError(RuntimeError):
     """Raised while a provider circuit is cooling down."""
@@ -118,4 +120,10 @@ DEFAULT_PROVIDER_COORDINATOR = ProviderCoordinator()
 
 def request_json(provider: str, request: urllib.request.Request, *, timeout: float) -> dict[str, Any]:
     """Execute a guarded JSON request through the shared process coordinator."""
+    if provider == "gemini":
+        SafetyGate.require_ai_provider()
+    elif provider == "twelve_data":
+        SafetyGate.require_market_data()
+    else:
+        raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
