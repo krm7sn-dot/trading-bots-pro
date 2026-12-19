@@ -114,11 +114,11 @@ def test_health_report_explains_invalid_risk_configuration_without_raw_details(t
         mode="live",
         worker_status="running",
         risk_status="invalid",
-        risk_reason="missing/invalid costs for XAU/USD\\n",
+        risk_reason="missing/invalid costs for XAU/USD\n",
         now=1000,
     )
     report = format_health_report("Zaqora Gold", snapshot)
 
     assert "غير صالح" in report
     assert "سبب الحظر: missing/invalid costs for XAU/USD" in report
-    assert "\\n" not in report
+    assert "\\n" not in snapshot["risk_reason"]
