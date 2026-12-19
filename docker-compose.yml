@@ -13,7 +13,6 @@ services:
       - gold-data:/app/gold_bot/data
       - forex-data:/app/qawi_bot/data
     init: true
-    read_only: true
     tmpfs:
       - /tmp
     security_opt:
