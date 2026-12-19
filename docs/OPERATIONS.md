@@ -14,7 +14,7 @@ Do not change `UNIFIED_DRY_RUN` to `0` until configuration, risk costs, backup/r
 
 ## Admin health checks
 
-For standalone bots, send `/health` from the configured administrator account.
+Send `/health` from the configured administrator account in either the standalone Gold/Forex bot or the unified Telegram application. In unified mode it reports the selected engine, or both engines if none is selected.
 
 The report contains:
 - Runtime mode and SQLite quick-check status.
