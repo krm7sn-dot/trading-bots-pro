@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 import time
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ def build_health_snapshot(
     }
     try:
         path = Path(db_path).expanduser()
-        with sqlite3.connect(str(path), timeout=5) as conn:
+        with closing(sqlite3.connect(str(path), timeout=5)) as conn:
             conn.execute("PRAGMA busy_timeout=5000")
             check = conn.execute("PRAGMA quick_check").fetchone()
             if not check or check[0] != "ok":
