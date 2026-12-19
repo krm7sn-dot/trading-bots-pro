@@ -431,3 +431,64 @@ def test_real_engine_build_requires_market_data_key(monkeypatch):
             token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
             admin_id=77,
         )
+
+
+def test_unified_config_parses_dry_run_strictly():
+    base = {
+        "ZAQORA_BOT_TOKEN": "test-token",
+        "ADMIN_ID": "77",
+        "TD_API_KEY": "test-market-key",
+    }
+    assert load_config({**base, "UNIFIED_DRY_RUN": "1"}).dry_run is True
+    assert load_config({**base, "UNIFIED_DRY_RUN": "false"}).dry_run is False
+    with pytest.raises(ValueError, match="UNIFIED_DRY_RUN"):
+        load_config({**base, "UNIFIED_DRY_RUN": "sometimes"})
+
+
+def test_unified_dry_run_skips_engine_lifecycle(monkeypatch):
+    from unified_bot import application as unified_application
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    engines = _engines()
+    app = unified_application.build_application(
+        token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        admin_id=77,
+        engines=engines,
+    )
+    asyncio.run(app.post_init(app))
+    assert engines.gold.lifecycle == []
+    assert engines.forex.lifecycle == []
+    assert app.running is False
+
+
+def test_unified_dry_run_main_never_starts_polling(monkeypatch):
+    from unified_bot import application as unified_application
+
+    class PollingMustNotStart:
+        def run_polling(self, **kwargs):
+            raise AssertionError("polling must not start in dry-run mode")
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(unified_application, "build_application", lambda: PollingMustNotStart())
+    unified_application.main()
+
+
+def test_standalone_engine_post_init_skips_tracker_in_dry_run(monkeypatch):
+    from gold_bot import gold_bot as gold
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(gold, "start_tracker", lambda: (_ for _ in ()).throw(AssertionError("Gold tracker started")))
+    monkeypatch.setattr(forex, "start_tracker", lambda: (_ for _ in ()).throw(AssertionError("Forex tracker started")))
+
+    asyncio.run(gold.post_init(object()))
+    asyncio.run(forex.post_init(object()))
+
+
+def test_forex_standalone_main_exits_without_polling_in_dry_run(monkeypatch):
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "true")
+    monkeypatch.setattr(forex, "Application", None, raising=False)
+    forex.main()
