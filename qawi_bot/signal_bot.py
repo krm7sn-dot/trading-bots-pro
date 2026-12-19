@@ -123,7 +123,7 @@ def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, st
         return direction, report
     config_valid, config_reason = validate_risk_config(tuple(PAIRS))
     if not config_valid:
-        return "WAIT", report + "\\n\\n⛔ RISK_CONFIG_INVALID: " + config_reason
+        return "WAIT", report + "\n\n⛔ RISK_CONFIG_INVALID: " + config_reason
     risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"), required_symbols=(symbol,))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora FX — حظر المخاطر: " + risk["reason"]
