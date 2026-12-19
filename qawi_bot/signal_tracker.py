@@ -343,7 +343,6 @@ def _scheduler_loop():
             executor = _scheduler_executor
             if _tracker_shutdown_event.is_set():
                 return
-            _scheduler_inflight_incremented = True
             global _scheduler_inflight
             _scheduler_inflight += 1
         try:
