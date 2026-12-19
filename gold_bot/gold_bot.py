@@ -527,8 +527,21 @@ async def auto_scanner_loop(app):
         except Exception as e:
             logging.error("Radar loop error (%s)", type(e).__name__)
 
+
+def _unified_dry_run_enabled() -> bool:
+    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+
+
 async def post_init(app):
     global _AUTO_SCANNER_TASK
+    if _unified_dry_run_enabled():
+        logging.info("UNIFIED_DRY_RUN enabled; Gold tracker and scanner remain stopped.")
+        return
     start_tracker()
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
@@ -672,6 +685,9 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 if __name__ == "__main__":
+    if _unified_dry_run_enabled():
+        print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
+        raise SystemExit(0)
     if not BOT_TOKEN:
         raise SystemExit("GOLD_BOT_TOKEN is missing. Copy .env.example to .env and set it.")
     if not ADMIN_ID:
