@@ -93,7 +93,7 @@ def _format_remaining(mins: float) -> str:
     return " و ".join(parts) if parts else "أقل من دقيقة"
 
 def _get_td_key() -> str:
-    key = os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
+    key = engine_env_get("TD_API_KEY", "", _ENGINE_ENV) or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
     if key:
         return key
     for env_path in (_BASE_DIR / ".env", Path.home() / "gold_bot" / ".gold_env"):
