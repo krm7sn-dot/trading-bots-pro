@@ -227,8 +227,16 @@ def _release_evaluation(row_id: int, token: str) -> bool:
 
 def _evaluate_after_expiry(row_id: int, symbol: str, tf: str, direction: str, entry_price: float, expiry_ts: int):
     wait = max(0, expiry_ts + 63 - int(time.time()))
-    if wait and _tracker_shutdown_event.wait(wait):
-        return
+    deadline = time.monotonic() + wait
+    while wait:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        # threading.Event.wait() can raise OverflowError for very distant
+        # expiries. Bounded waits remain interruptible during shutdown.
+        if _tracker_shutdown_event.wait(min(remaining, 24 * 60 * 60)):
+            return
+        wait = remaining
     unexpected_failures = 0
     while True:
         token, retry_after, done = _claim_evaluation(row_id)
