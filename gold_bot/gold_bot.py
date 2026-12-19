@@ -709,6 +709,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update) or not update.message:
         return
+    risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
     worker_status = (
         "running" if _OUTBOX_TASK is not None and not _OUTBOX_TASK.done()
         else "stopped" if _OUTBOX_TASK is not None
@@ -719,6 +720,8 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         DB_PATH,
         mode="dry_run" if _unified_dry_run_enabled() else "live",
         worker_status=worker_status,
+        risk_status="valid" if risk_valid else "invalid",
+        risk_reason=risk_reason,
     )
     await update.message.reply_text(
         format_health_report("Zaqora Gold", snapshot)
