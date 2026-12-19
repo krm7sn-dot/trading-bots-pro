@@ -86,6 +86,19 @@ def _connection():
         conn.close()
 
 
+def fetch_stats_snapshot():
+    """Read the stats summary and latest signals, always releasing SQLite."""
+    init_db()
+    with _connection() as conn:
+        grouped = conn.execute(
+            "SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2"
+        ).fetchall()
+        last5 = conn.execute(
+            "SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5"
+        ).fetchall()
+    return grouped, last5
+
+
 def _td_key() -> str:
     return os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
 
