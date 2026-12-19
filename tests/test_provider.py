@@ -170,3 +170,42 @@ def test_gemini_retry_wrapper_preserves_bounded_transient_retries(monkeypatch, m
     assert module._request_with_retries(_request()) == {"ok": True}
     assert attempts == ["gemini", "gemini", "gemini"]
     assert sleeps == [1, 2]
+
+
+def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch):
+    class _InvalidResponse(_Response):
+        def read(self):
+            return b"not-json"
+
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _InvalidResponse({}))
+    with pytest.raises(json.JSONDecodeError):
+        coordinator.request_json("gemini", _request(), timeout=1)
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: _Response({"recovered": True}),
+    )
+    assert coordinator.request_json("gemini", _request(), timeout=1) == {"recovered": True}
+
+
+def test_provider_coordinator_cleans_inflight_after_base_exception(monkeypatch):
+    calls = []
+
+    def interrupt_once(request, timeout):
+        calls.append(True)
+        if len(calls) == 1:
+            raise KeyboardInterrupt()
+        return _Response({"recovered": True})
+
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", interrupt_once)
+    with pytest.raises(KeyboardInterrupt):
+        coordinator.request_json("gemini", _request(), timeout=1)
+
+    assert coordinator.request_json("gemini", _request(), timeout=1) == {"recovered": True}
+    assert len(calls) == 2
