@@ -42,6 +42,7 @@ def _load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 _load_env_file(PROJECT_DIR / ".env")
+_load_env_file(PROJECT_DIR.parent / ".env")
 TOKEN = os.environ.get("QAWI_BOT_TOKEN", "").strip()
 TD_KEY = os.environ.get("TD_API_KEY", "")
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
