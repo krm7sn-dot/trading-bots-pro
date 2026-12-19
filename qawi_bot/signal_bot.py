@@ -972,6 +972,7 @@ async def post_shutdown(app) -> None:
             (outbox_task, *_BG_TASKS),
             engine="Forex",
             timeout=15.0,
+            cancel=(outbox_task,),
         )
     finally:
         shutdown_tracker()
