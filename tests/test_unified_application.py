@@ -419,6 +419,45 @@ def test_gold_shutdown_cancels_scanner_and_outbox_worker(monkeypatch):
     asyncio.run(exercise())
 
 
+def test_forex_lifecycle_starts_and_stops_outbox_worker(monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setattr(forex, "_OUTBOX_TASK", None)
+    monkeypatch.setattr(forex, "validate_risk_config", lambda pairs: (True, "ok"))
+    lifecycle = []
+    monkeypatch.setattr(forex, "start_tracker", lambda: lifecycle.append("start"))
+    monkeypatch.setattr(forex, "shutdown_tracker", lambda: lifecycle.append("stop"))
+
+    async def exercise():
+        worker_started = asyncio.Event()
+        worker_cancelled = asyncio.Event()
+
+        async def fake_worker(db_path, bot):
+            worker_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                worker_cancelled.set()
+                raise
+
+        class FakeApp:
+            bot = object()
+
+        app = FakeApp()
+        monkeypatch.setattr(forex, "run_outbox_worker", fake_worker)
+        await forex.post_init(app)
+        await worker_started.wait()
+        task = forex._OUTBOX_TASK
+        await forex.post_shutdown(app)
+
+        assert task.done() and task.cancelled()
+        assert worker_cancelled.is_set()
+        assert lifecycle == ["start", "stop"]
+
+    asyncio.run(exercise())
+
+
 def test_forex_shutdown_waits_for_background_tasks_before_tracker_close(monkeypatch):
     from qawi_bot import signal_bot as forex
 
