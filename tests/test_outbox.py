@@ -107,3 +107,46 @@ def test_stale_lease_owner_cannot_acknowledge_reclaimed_delivery(tmp_path):
     assert not mark_delivered(db, stale["id"], stale["lease_owner"], now=16)
     assert mark_delivered(db, current["id"], current["lease_owner"], now=16)
     assert _rows(db)[0][1] == "delivered"
+
+
+
+def test_enqueue_in_transaction_rolls_back_with_signal_record(tmp_path):
+    from unified_bot.outbox import enqueue_in_transaction
+
+    db = tmp_path / "signals.sqlite3"
+    init_outbox(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE signals (id INTEGER PRIMARY KEY, symbol TEXT)")
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO signals(id, symbol) VALUES(1, 'XAU/USD')")
+        enqueue_in_transaction(
+            conn,
+            "signal:1:chat:7",
+            {"chat_id": 7, "text": "CALL"},
+            now=100,
+        )
+        conn.rollback()
+
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM delivery_outbox").fetchone()[0] == 0
+
+
+def test_enqueue_in_transaction_preserves_existing_transaction(tmp_path):
+    from unified_bot.outbox import enqueue_in_transaction
+
+    db = tmp_path / "signals.sqlite3"
+    init_outbox(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("BEGIN")
+        first = enqueue_in_transaction(
+            conn, "signal:2:chat:8", {"chat_id": 8, "text": "CALL"}, now=100
+        )
+        second = enqueue_in_transaction(
+            conn, "signal:2:chat:8", {"text": "CALL", "chat_id": 8}, now=200
+        )
+        assert first == second
+        assert conn.in_transaction
+        conn.commit()
+
+    assert len(_rows(db)) == 1
