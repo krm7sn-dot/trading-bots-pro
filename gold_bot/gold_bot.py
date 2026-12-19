@@ -1,12 +1,12 @@
 import datetime
 import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
-from signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
-from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
-from ai_validator import analyze_market_with_gemini
-from market_intelligence import build_market_snapshot
+from gold_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
+from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
+from gold_bot.ai_validator import analyze_market_with_gemini
+from gold_bot.market_intelligence import build_market_snapshot
 import news_filter as gold_news_filter
-import news_radar as gold_news_radar
+from gold_bot import news_radar as gold_news_radar
 from telegram import ReplyKeyboardMarkup
 import os
 import json
@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
-from pro_analyzer import MegaMarketAnalyzer
+from gold_bot.pro_analyzer import MegaMarketAnalyzer
 from gold_ultra_engine import GoldUltraEngine
 from news_filter import check_gold_news_status, build_full_news_digest, get_zaqora_exclusive_calendar, get_breaking_gold_news
 
