@@ -75,6 +75,18 @@ Expected output: `ok`. Repeat with the Qawi backup path.
 
 A successful quick_check proves database structural integrity only; it does not prove that Telegram can deliver queued messages or that market data is current.
 
+## Export the append-only signal ledger
+
+Use the read-only exporter when preparing a reproducible research dataset:
+
+```powershell
+py -m tools.export_signal_ledger --db "gold_bot/data/signals.sqlite3" --output "exports/gold-events.csv" --bot "Zaqora Gold"
+```
+
+For Forex, use the Qawi database path and the bot name recorded in its signal events. The optional `--since` and `--until` filters are UTC epoch seconds; since is inclusive and until is exclusive. Use `--overwrite` only when replacing an existing export intentionally.
+
+The exporter opens SQLite in read-only mode, orders events by event time and event ID, and exports recorded/evaluated event rows. The CSV is raw signal history, not an execution/fill ledger, a backtest, or proof of profitability. Store exports outside Git and protect them as operational data.
+
 ## Restore procedure
 
 1. Stop the relevant bot application cleanly and confirm its process has exited.
