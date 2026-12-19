@@ -1,3 +1,4 @@
+from unified_bot.config import current_engine_environment, engine_env_get
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.lifecycle import cancel_and_wait
@@ -37,20 +38,9 @@ def bg(fn, *args):
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
-def _load_env_file(path: Path) -> None:
-    if not path.exists():
-        return
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-
-_load_env_file(PROJECT_DIR / ".env")
-_load_env_file(PROJECT_DIR.parent / ".env")
-TOKEN = os.environ.get("QAWI_BOT_TOKEN", "").strip()
-TD_KEY = os.environ.get("TD_API_KEY", "")
+_ENGINE_ENV = current_engine_environment()
+TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
+TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 STICKERS_FILE = PROJECT_DIR / "stickers.json"
 
 PAIRS = [
@@ -142,10 +132,10 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
     if direction not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
     shadow_enabled = (
-        os.environ.get("QAWI_AI_SHADOW_ENABLED", "0")
-        if os.environ.get("ZAQORA_UNIFIED_MODE") == "1"
-        else os.environ.get("QAWI_AI_SHADOW_ENABLED")
-        or os.environ.get("AI_SHADOW_ENABLED", "0")
+        engine_env_get("QAWI_AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
+        if True
+        else engine_env_get("QAWI_AI_SHADOW_ENABLED", "", _ENGINE_ENV)
+        or engine_env_get("AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
     )
     if shadow_enabled.strip() != "1":
         return None
