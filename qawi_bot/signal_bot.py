@@ -25,7 +25,7 @@ def bg(fn, *args):
     def _done(x):
         _BG_TASKS.discard(x)
         if not x.cancelled() and x.exception():
-            _lg.error("background task failed: %s", x.exception())
+            _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
 PROJECT_DIR = Path(__file__).resolve().parent
