@@ -814,7 +814,12 @@ async def post_init(app) -> None:
     start_tracker()
 
 async def post_shutdown(app) -> None:
-    shutdown_tracker()
+    pending = tuple(_BG_TASKS)
+    try:
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    finally:
+        shutdown_tracker()
 
 
 def main() -> None:
