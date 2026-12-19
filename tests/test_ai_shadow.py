@@ -14,6 +14,31 @@ def load_validator(bot, name):
     # prior unified-engine import scope cannot leak its immutable snapshot.
     return importlib.reload(module)
 
+
+def set_shadow_enabled(monkeypatch, enabled):
+    """Set both legacy and engine-scoped switches for standalone tests."""
+    value = "1" if enabled else None
+    for prefix in ("GOLD", "QAWI"):
+        key = f"{prefix}_AI_SHADOW_ENABLED"
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+
+
+def set_shadow_audit_path(monkeypatch, path):
+    """Override audit destinations even when engine dotenv files define them."""
+    for prefix in ("GOLD", "QAWI"):
+        monkeypatch.setenv(f"{prefix}_AI_SHADOW_AUDIT_PATH", str(path))
+
+
+def mock_provider_request(monkeypatch, module, fake_urlopen):
+    """Mock the transport at the coordinator's call boundary."""
+    def request_json(provider, request, *, timeout):
+        assert provider == "gemini"
+        return fake_urlopen(request, timeout=timeout)
+    monkeypatch.setattr(module, "request_json", request_json)
+
 class FakeResponse:
     def __init__(self, payload):
         self.payload = payload
@@ -30,6 +55,7 @@ class FakeResponse:
 
 def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_path):
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
+    set_shadow_enabled(monkeypatch, False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(tmp_path / "audit.log"))
     for bot in ("gold_bot", "qawi_bot"):
@@ -43,9 +69,11 @@ def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_pat
 
 def test_missing_key_fails_open_to_original_direction_and_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
+    set_shadow_enabled(monkeypatch, True)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     audit = tmp_path / "missing-key.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
+    set_shadow_audit_path(monkeypatch, audit)
     module = load_validator("gold_bot", "gold_missing_key")
     assert module.verify_signal_with_gemini("XAU/USD", "5m", "CALL", "context") == "CALL"
     record = json.loads(audit.read_text().splitlines()[0])
@@ -72,7 +100,7 @@ def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch
             seen["body"] = json.loads(request.data.decode())
             return FakeResponse(payload)
 
-        monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+        mock_provider_request(monkeypatch, module, fake_urlopen)
         original = "CALL" if bot == "gold_bot" else "PUT"
         assert module.verify_signal_with_gemini("EUR/USD", "15m", original, "clean market context") == original
         assert seen["timeout"] == 8
@@ -95,9 +123,9 @@ def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch,
     audit = tmp_path / "failures.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     module = load_validator("qawi_bot", "qawi_shadow_failures")
-    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: FakeResponse({"candidates": []}))
+    mock_provider_request(monkeypatch, module, lambda request, timeout: FakeResponse({"candidates": []}))
     assert module.verify_signal_with_gemini("EUR/USD", "1m", "CALL", "ctx") == "CALL"
-    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("private-url")))
+    mock_provider_request(monkeypatch, module, lambda request, timeout: (_ for _ in ()).throw(urllib.error.URLError("private-url")))
     assert module.verify_signal_with_gemini("EUR/USD", "1m", "PUT", "ctx") == "PUT"
     records = [json.loads(line) for line in audit.read_text().splitlines()]
     assert [row["status"] for row in records] == ["invalid_response", "unavailable"]
@@ -166,16 +194,6 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
     audit = tmp_path / "new-analyzer-success.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
 
-    from unified_bot import provider as provider_module
-    from unified_bot.provider import ProviderCoordinator
-
-    # Isolate this test from the process-wide deduplication cache.
-    monkeypatch.setattr(
-        provider_module,
-        "DEFAULT_PROVIDER_COORDINATOR",
-        ProviderCoordinator(min_interval=0, dedupe_ttl=0),
-    )
-
     response = {
         "candidates": [{
             "content": {
@@ -194,7 +212,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
             seen["body"] = json.loads(request.data.decode())
             return FakeResponse(response)
 
-        monkeypatch.setattr(provider_module.urllib.request, "urlopen", fake_urlopen)
+        mock_provider_request(monkeypatch, module, fake_urlopen)
 
         result = module.analyze_market_with_gemini(
             "EUR/USD", "15m", signal, {"test": "snapshot"}
@@ -233,9 +251,9 @@ def test_new_market_analyzer_invalid_response_and_network_failure(
         }]
     }
     monkeypatch.setattr(
-        module.urllib.request,
-        "urlopen",
-        lambda *a, **k: FakeResponse(invalid_response),
+        module,
+        "request_json",
+        lambda provider, request, *, timeout: FakeResponse(invalid_response),
     )
     assert module.analyze_market_with_gemini(
         "XAU/USD", "5m", "CALL", {}
