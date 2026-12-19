@@ -626,9 +626,9 @@ def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tupl
     return found[0][0], found[0][1], found
 
 async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     if not update.message or not update.message.photo:
         return
     photo = update.message.photo[-1]
