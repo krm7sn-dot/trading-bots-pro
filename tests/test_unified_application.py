@@ -350,6 +350,7 @@ print("single_application_built_without_polling=True")
 
 
 def test_gold_shutdown_cancels_scanner_and_waits_for_background_tasks(monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     from gold_bot import gold_bot as gold
 
     monkeypatch.setattr(gold, "AUTO_SCANNER_ENABLED", True)
