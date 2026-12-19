@@ -95,7 +95,7 @@ def export_env(vault_path: Path,template_path: Path,output_path: Path,passphrase
  for raw in template_path.read_text(encoding="utf-8").splitlines():
   m=re.match(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*)=(.*)$",raw)
   if m and m.group(2) in ALLOWED_KEYS:
-   key=m.group(2); seen.add(key); lines.append(f"{m.group(1)}{key}{m.group(3)}={values.get(key,'')}")
+   key=m.group(2); seen.add(key); lines.append(f"{m.group(1)}{key}{m.group(3)}={values.get(key,m.group(4).strip())}")
   else: lines.append(raw)
  for key in sorted(values.keys()-seen): lines.append(f"{key}={values[key]}")
  _atomic_write(output_path,("\n".join(lines).rstrip()+"\n").encode(),private=True)
