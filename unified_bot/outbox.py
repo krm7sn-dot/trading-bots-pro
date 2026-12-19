@@ -62,6 +62,44 @@ def init_outbox(db_path: str | Path) -> None:
         )
 
 
+def enqueue_in_transaction(
+    conn: sqlite3.Connection,
+    idempotency_key: str,
+    payload: dict[str, Any],
+    *,
+    now: int | None = None,
+) -> int:
+    """Insert an outbox item using the caller's existing SQLite transaction.
+
+    The caller must initialize the outbox schema before beginning its
+    transaction. This function never commits, rolls back, or closes conn.
+    """
+    if not idempotency_key or not idempotency_key.strip():
+        raise ValueError("idempotency_key must not be empty")
+    if not isinstance(payload, dict):
+        raise TypeError("payload must be a dictionary")
+    try:
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+    except (TypeError, ValueError):
+        raise ValueError("payload must be JSON serializable") from None
+    timestamp = int(time.time()) if now is None else int(now)
+    conn.execute(
+        """INSERT OR IGNORE INTO delivery_outbox
+           (idempotency_key, payload_json, available_at, created_at)
+           VALUES (?, ?, ?, ?)""",
+        (idempotency_key, encoded, timestamp, timestamp),
+    )
+    row = conn.execute(
+        "SELECT id, payload_json FROM delivery_outbox WHERE idempotency_key=?",
+        (idempotency_key,),
+    ).fetchone()
+    if row is None or row[1] != encoded:
+        raise OutboxError("Idempotency key was reused with a different payload")
+    return int(row[0])
+
+
 def enqueue(
     db_path: str | Path,
     idempotency_key: str,
@@ -70,28 +108,10 @@ def enqueue(
     now: int | None = None,
 ) -> int:
     """Persist one delivery intent; repeated keys return the original row."""
-    if not idempotency_key or not idempotency_key.strip():
-        raise ValueError("idempotency_key must not be empty")
-    if not isinstance(payload, dict):
-        raise TypeError("payload must be a dictionary")
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    timestamp = int(time.time()) if now is None else int(now)
     init_outbox(db_path)
     with _managed_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            """INSERT OR IGNORE INTO delivery_outbox
-               (idempotency_key, payload_json, available_at, created_at)
-               VALUES (?, ?, ?, ?)""",
-            (idempotency_key, encoded, timestamp, timestamp),
-        )
-        row = conn.execute(
-            "SELECT id, payload_json FROM delivery_outbox WHERE idempotency_key=?",
-            (idempotency_key,),
-        ).fetchone()
-        if row is None or row["payload_json"] != encoded:
-            raise OutboxError("Idempotency key was reused with a different payload")
-        return int(row["id"])
+        return enqueue_in_transaction(conn, idempotency_key, payload, now=now)
 
 
 def claim_pending(
