@@ -545,9 +545,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         await update.message.reply_text('⛔ عذراً، هذا البوت خاص.')
         return
-    if AUTO_SCANNER_ENABLED and update.effective_chat:
-        SUBSCRIBERS.add(update.effective_chat.id)
-        save_subs(SUBSCRIBERS)
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
