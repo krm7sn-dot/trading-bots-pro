@@ -48,3 +48,46 @@ def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempot
 
     module.shutdown_tracker()
     module.shutdown_tracker()
+
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
+    module_name = f"serialized_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    shutdown_entered = threading.Event()
+    allow_shutdown = threading.Event()
+    resume_called = threading.Event()
+
+    class BlockingExecutor:
+        def shutdown(self, *, wait, cancel_futures):
+            assert wait is True
+            assert cancel_futures is True
+            shutdown_entered.set()
+            assert allow_shutdown.wait(timeout=2)
+
+    module._scheduler_executor = BlockingExecutor()
+    with patch.object(module, "resume_pending_signals", side_effect=lambda: resume_called.set() or 0):
+        stopping = threading.Thread(target=module.shutdown_tracker)
+        stopping.start()
+        assert shutdown_entered.wait(timeout=2)
+
+        restarting = threading.Thread(target=module.start_tracker)
+        restarting.start()
+        # The new start must not clear the shared stop event while the previous
+        # executor is still shutting down.
+        assert not resume_called.wait(timeout=0.05)
+        assert restarting.is_alive()
+
+        allow_shutdown.set()
+        stopping.join(timeout=2)
+        restarting.join(timeout=2)
+
+    assert not stopping.is_alive()
+    assert not restarting.is_alive()
+    assert resume_called.is_set()
+    assert not module._tracker_shutdown_event.is_set()
+    module.shutdown_tracker()
