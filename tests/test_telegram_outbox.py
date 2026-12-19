@@ -34,8 +34,7 @@ def test_telegram_message_is_json_safe_and_requires_one_content():
         telegram_outbox.telegram_message(123, text="x", sticker="file-id")
 
 
-@pytest.mark.asyncio
-async def test_dispatch_telegram_outbox_sends_ordered_messages(monkeypatch, tmp_path):
+def test_dispatch_telegram_outbox_sends_ordered_messages(monkeypatch, tmp_path):
     bot = FakeBot()
     captured = {}
 
@@ -55,9 +54,9 @@ async def test_dispatch_telegram_outbox_sends_ordered_messages(monkeypatch, tmp_
         telegram_outbox.SafetyGate, "require_telegram_send", lambda: None
     )
 
-    result = await telegram_outbox.dispatch_telegram_outbox(
+    result = asyncio.run(telegram_outbox.dispatch_telegram_outbox(
         str(tmp_path / "signals.db"), bot, limit=5
-    )
+    ))
 
     assert result == {"claimed": 1, "delivered": 1, "retried": 0}
     assert captured["limit"] == 5
@@ -65,8 +64,7 @@ async def test_dispatch_telegram_outbox_sends_ordered_messages(monkeypatch, tmp_
     assert bot.sent[0][1]["sticker"] == "sticker-id"
 
 
-@pytest.mark.asyncio
-async def test_persist_signal_enqueues_before_dispatch(monkeypatch, tmp_path):
+def test_persist_signal_enqueues_before_dispatch(monkeypatch, tmp_path):
     calls = {}
     bot = FakeBot()
 
@@ -83,14 +81,14 @@ async def test_persist_signal_enqueues_before_dispatch(monkeypatch, tmp_path):
         telegram_outbox, "dispatch_telegram_outbox", fake_dispatch
     )
     message = telegram_outbox.telegram_message(123, text="persisted")
-    result = await telegram_outbox.persist_signal_and_dispatch(
+    result = asyncio.run(telegram_outbox.persist_signal_and_dispatch(
         recorder,
         str(tmp_path / "signals.db"),
         bot,
         delivery_key="chat:123",
         messages=[message],
         record_args=("Gold", "XAU/USD", "5m", "CALL", "reason", 100),
-    )
+    ))
 
     assert result["delivered"] == 1
     assert calls["args"] == ("Gold", "XAU/USD", "5m", "CALL", "reason", 100)
@@ -99,8 +97,7 @@ async def test_persist_signal_enqueues_before_dispatch(monkeypatch, tmp_path):
     assert calls["dispatch"] == (str(tmp_path / "signals.db"), bot)
 
 
-@pytest.mark.asyncio
-async def test_persistence_failure_never_dispatches(monkeypatch, tmp_path):
+def test_persistence_failure_never_dispatches(monkeypatch, tmp_path):
     dispatched = False
 
     def recorder(*args, outbox_items=None):
@@ -114,13 +111,15 @@ async def test_persistence_failure_never_dispatches(monkeypatch, tmp_path):
     monkeypatch.setattr(
         telegram_outbox, "dispatch_telegram_outbox", fake_dispatch
     )
-    with pytest.raises(telegram_outbox.SignalPersistenceError):
-        await telegram_outbox.persist_signal_and_dispatch(
-            recorder,
-            str(tmp_path / "signals.db"),
-            FakeBot(),
-            delivery_key="chat:123",
-            messages=[telegram_outbox.telegram_message(123, text="blocked")],
-            record_args=("Gold", "XAU/USD", "5m", "CALL"),
-        )
+    async def run():
+        with pytest.raises(telegram_outbox.SignalPersistenceError):
+            await telegram_outbox.persist_signal_and_dispatch(
+                recorder,
+                str(tmp_path / "signals.db"),
+                FakeBot(),
+                delivery_key="chat:123",
+                messages=[telegram_outbox.telegram_message(123, text="blocked")],
+                record_args=("Gold", "XAU/USD", "5m", "CALL"),
+            )
+    asyncio.run(run())
     assert dispatched is False
