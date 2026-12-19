@@ -601,3 +601,17 @@ def test_unified_health_rejects_non_admin():
     asyncio.run(health_handler(update, FakeContext(), engines, 77))
     assert engines.gold.calls == []
     assert engines.forex.calls == []
+
+
+def test_unified_application_rejects_resolved_database_path_collision(tmp_path):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unified_bot.application import _validate_engine_database_paths
+
+    shared = tmp_path / "shared.sqlite3"
+    engines = SimpleNamespace(
+        gold=SimpleNamespace(DB_PATH=shared),
+        forex=SimpleNamespace(DB_PATH=shared.parent / "." / shared.name),
+    )
+    with pytest.raises(ValueError, match="must resolve to different files"):
+        _validate_engine_database_paths(engines)
