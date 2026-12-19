@@ -85,9 +85,19 @@ def _extract_result(payload: dict) -> dict | None:
 
 
 def _request_with_retries(request: urllib.request.Request) -> dict:
-    """Compatibility wrapper; shared coordinator owns pacing, dedup and circuit state."""
+    """Retry transient Gemini failures while sharing coordinator protection."""
     SafetyGate.require_ai_provider()
-    return request_json("gemini", request, timeout=_TIMEOUT_SECONDS)
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return request_json("gemini", request, timeout=_TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in _RETRY_HTTP_CODES or attempt == _MAX_ATTEMPTS - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt == _MAX_ATTEMPTS - 1:
+                raise
+        time.sleep(_RETRY_DELAYS[attempt])
+    raise RuntimeError("Gemini request attempts exhausted")
 
 
 

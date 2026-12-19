@@ -122,3 +122,51 @@ def test_ai_shadow_engine_setting_matrix(monkeypatch, module_name, prefix, speci
     monkeypatch.setenv(f"{prefix}_AI_SHADOW_ENABLED", specific)
     module = importlib.import_module(module_name)
     assert module._engine_setting("AI_SHADOW_ENABLED", "0") == expected
+
+
+def test_provider_coordinator_keeps_different_auth_headers_separate(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (
+            calls.append(request.get_header("X-goog-api-key"))
+            or _Response({"key": request.get_header("X-goog-api-key")})
+        ),
+    )
+    coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
+    first = urllib.request.Request(
+        "https://provider.invalid/data", headers={"x-goog-api-key": "credential-a"}
+    )
+    second = urllib.request.Request(
+        "https://provider.invalid/data", headers={"x-goog-api-key": "credential-b"}
+    )
+    assert coordinator.request_json("gemini", first, timeout=1) == {"key": "credential-a"}
+    assert coordinator.request_json("gemini", second, timeout=1) == {"key": "credential-b"}
+    assert calls == ["credential-a", "credential-b"]
+
+
+@pytest.mark.parametrize(
+    "module_name", ["gold_bot.ai_validator", "qawi_bot.ai_validator"]
+)
+def test_gemini_retry_wrapper_preserves_bounded_transient_retries(monkeypatch, module_name):
+    import importlib
+    import urllib.error
+
+    module = importlib.import_module(module_name)
+    # This unit test exercises retry policy with a mocked transport only.
+    # Keep the production safety gate covered by its dedicated dry-run tests.
+    monkeypatch.setattr(module.SafetyGate, "require_ai_provider", lambda: None)
+    attempts = []
+
+    def request_json(provider, request, *, timeout):
+        attempts.append(provider)
+        if len(attempts) < 3:
+            raise urllib.error.URLError("temporary outage")
+        return {"ok": True}
+
+    sleeps = []
+    monkeypatch.setattr(module, "request_json", request_json)
+    monkeypatch.setattr(module.time, "sleep", sleeps.append)
+    assert module._request_with_retries(_request()) == {"ok": True}
+    assert attempts == ["gemini", "gemini", "gemini"]
+    assert sleeps == [1, 2]
