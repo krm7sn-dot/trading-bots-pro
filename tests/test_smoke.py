@@ -181,6 +181,7 @@ def test_env_examples_are_tracked_and_secret_free():
         content = path.read_text(encoding="utf-8")
         assert "TD_API_KEY=" in content
         assert "ADMIN_ID=" in content
+        assert "AI_SHADOW_ENABLED=0" in content
         assert all(not line.split("=", 1)[1].strip() for line in content.splitlines() if "=" in line)
 
 def test_gitignore_keeps_env_templates_trackable():
