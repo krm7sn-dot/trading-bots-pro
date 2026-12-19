@@ -222,7 +222,7 @@ def verify_signal_with_gemini(
     if direction == "WAIT" or _engine_setting("AI_SHADOW_ENABLED", "0").strip() != "1":
         return direction
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
     if not api_key:
         _audit({
             "symbol": symbol, "timeframe": tf, "signal": direction,
