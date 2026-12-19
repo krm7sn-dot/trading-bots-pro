@@ -3,7 +3,11 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
-from unified_bot.persistence import SignalPersistenceError, persist_before_delivery
+from unified_bot.persistence import SignalPersistenceError
+from unified_bot.telegram_outbox import (
+    persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
+    telegram_message,
+)
 from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
@@ -407,6 +411,17 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
                 logging.warning("Could not send signal sticker (%s)", type(exc).__name__)
     await bot.send_message(chat_id=chat_id, text=report, reply_markup=gold_reply_keyboard())
 
+def gold_outbox_messages(chat_id: int, sig: str, report: str):
+    """Serialize Gold's optional sticker and report for durable delivery."""
+    messages = []
+    sticker_id = pick_sticker(sig)
+    if sticker_id:
+        messages.append(telegram_message(chat_id, sticker=sticker_id))
+    messages.append(
+        telegram_message(chat_id, text=report, reply_markup=gold_reply_keyboard())
+    )
+    return messages
+
 PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -460,11 +475,14 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
                 if sig in ("CALL", "PUT"):
                     try:
-                        await persist_before_delivery(
-                            record_signal,
-                            lambda: send_signal_with_sticker(context.bot, cid, sig, report),
-                            "Zaqora Gold", "XAU/USD", tf_map[t],
-                            sig, report, int(time.time()),
+                        await persist_signal_and_dispatch(
+                            record_signal, str(DB_PATH), context.bot,
+                            delivery_key=f"chat:{cid}",
+                            messages=gold_outbox_messages(cid, sig, report),
+                            record_args=(
+                                "Zaqora Gold", "XAU/USD", tf_map[t],
+                                sig, report, int(time.time()),
+                            ),
                         )
                     except SignalPersistenceError:
                         logging.error("Gold signal persistence was not confirmed; delivery blocked.")
@@ -533,21 +551,24 @@ async def auto_scanner_loop(app):
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
-                async def broadcast_saved_signal():
-                    if not BROADCAST_ENABLED:
-                        logging.info("Gold signal detected; broadcast is disabled by configuration.")
-                        return
-                    for subscriber_id in list(SUBSCRIBERS):
-                        try:
-                            await send_signal_with_sticker(app.bot, subscriber_id, sig_5m, alert_text)
-                        except Exception as exc:
-                            logging.warning("Gold radar delivery failed (%s)", type(exc).__name__)
+                deliveries = []
+                if BROADCAST_ENABLED:
+                    for subscriber_id in sorted(SUBSCRIBERS):
+                        deliveries.append((
+                            f"chat:{subscriber_id}",
+                            gold_outbox_messages(subscriber_id, sig_5m, alert_text),
+                        ))
+                else:
+                    logging.info("Gold signal detected; broadcast is disabled by configuration.")
 
                 try:
-                    await persist_before_delivery(
-                        record_signal, broadcast_saved_signal,
-                        "Zaqora Gold", "XAU/USD", "5m",
-                        sig_5m, rep_5m, int(time.time()),
+                    await persist_signal_deliveries_and_dispatch(
+                        record_signal, str(DB_PATH), app.bot,
+                        deliveries=deliveries,
+                        record_args=(
+                            "Zaqora Gold", "XAU/USD", "5m",
+                            sig_5m, rep_5m, int(time.time()),
+                        ),
                     )
                 except SignalPersistenceError:
                     logging.error("Gold radar persistence was not confirmed; broadcast blocked.")
@@ -657,11 +678,14 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sig, report = await asyncio.to_thread(_apply_gold_risk, sig, report)
     if sig in ("CALL", "PUT"):
         try:
-            await persist_before_delivery(
-                record_signal,
-                lambda: send_signal_with_sticker(context.bot, cid, sig, report),
-                "Zaqora Gold", "XAU/USD", mode,
-                sig, report, int(time.time()),
+            await persist_signal_and_dispatch(
+                record_signal, str(DB_PATH), context.bot,
+                delivery_key=f"chat:{cid}",
+                messages=gold_outbox_messages(cid, sig, report),
+                record_args=(
+                    "Zaqora Gold", "XAU/USD", mode,
+                    sig, report, int(time.time()),
+                ),
             )
         except SignalPersistenceError:
             logging.error("Gold signal persistence was not confirmed; delivery blocked.")
