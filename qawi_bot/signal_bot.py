@@ -1,4 +1,5 @@
 from signal_tracker import DB_PATH, record_signal
+from otc_storage import load_otc_data, save_otc_data
 from risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
 from ai_validator import analyze_market_with_gemini
 from market_intelligence import build_market_snapshot
@@ -671,15 +672,10 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 OTC_FILE = PROJECT_DIR / "otc_closes.json"
 
 def load_otc() -> dict[str, list[float]]:
-    if OTC_FILE.exists():
-        try:
-            return json.loads(OTC_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    return load_otc_data(OTC_FILE)
 
 def save_otc(data: dict[str, list[float]]) -> None:
-    OTC_FILE.write_text(json.dumps(data), encoding="utf-8")
+    save_otc_data(OTC_FILE, data)
 
 OTC_MANUAL: dict[str, list[float]] = load_otc()
 
