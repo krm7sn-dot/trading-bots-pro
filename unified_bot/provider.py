@@ -30,7 +30,7 @@ class _ProviderState:
     failures: int = 0
     opened_until: float = 0.0
     inflight: dict[str, Future] = field(default_factory=dict)
-    cache: dict[str, tuple[float, dict]] = field(default_factory=dict)
+    cache: dict[str, tuple[float, Any]] = field(default_factory=dict)
 
 
 class ProviderCoordinator:
