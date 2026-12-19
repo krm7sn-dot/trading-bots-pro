@@ -127,6 +127,24 @@ async def route_message(
     )
 
 
+async def health_handler(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    engines: Any,
+    admin_id: int,
+) -> None:
+    if not _is_admin(update, admin_id) or update.message is None:
+        return
+    active = context.user_data.get("active_engine")
+    if active == "gold":
+        await engines.gold.health_cmd(update, context)
+    elif active == "forex":
+        await engines.forex.health_cmd(update, context)
+    else:
+        await engines.gold.health_cmd(update, context)
+        await engines.forex.health_cmd(update, context)
+
+
 async def _route_stats(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -230,6 +248,9 @@ def build_application(
     async def stats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _route_stats(update, context, engines, int(admin_id))
 
+    async def health_status_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await health_handler(update, context, engines, int(admin_id))
+
     async def gold_stats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _route_stats(update, context, engines, int(admin_id), "gold")
 
@@ -256,6 +277,7 @@ def build_application(
     app.add_handler(CommandHandler("gold", gold_handler))
     app.add_handler(CommandHandler("forex", forex_handler))
     app.add_handler(CommandHandler("stats", stats_handler))
+    app.add_handler(CommandHandler("health", health_status_handler))
     app.add_handler(CommandHandler("goldstats", gold_stats_handler))
     app.add_handler(CommandHandler("forexstats", forex_stats_handler))
     app.add_handler(CallbackQueryHandler(callback_handler))
