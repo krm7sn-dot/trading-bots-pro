@@ -278,6 +278,7 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
         "timezone": "Asia/Baghdad",
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if "values" not in data or len(data["values"]) < 20:
@@ -317,6 +318,7 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
         "timezone": "Asia/Baghdad",
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
+    SafetyGate.require_external_access("external_http")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
