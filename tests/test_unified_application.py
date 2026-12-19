@@ -472,3 +472,23 @@ def test_unified_dry_run_main_never_starts_polling(monkeypatch):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
     monkeypatch.setattr(unified_application, "build_application", lambda: PollingMustNotStart())
     unified_application.main()
+
+
+def test_standalone_engine_post_init_skips_tracker_in_dry_run(monkeypatch):
+    from gold_bot import gold_bot as gold
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(gold, "start_tracker", lambda: (_ for _ in ()).throw(AssertionError("Gold tracker started")))
+    monkeypatch.setattr(forex, "start_tracker", lambda: (_ for _ in ()).throw(AssertionError("Forex tracker started")))
+
+    asyncio.run(gold.post_init(object()))
+    asyncio.run(forex.post_init(object()))
+
+
+def test_forex_standalone_main_exits_without_polling_in_dry_run(monkeypatch):
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "true")
+    monkeypatch.setattr(forex, "Application", None, raising=False)
+    forex.main()
