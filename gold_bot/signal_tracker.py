@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unified_bot.safety import SafetyGate
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
@@ -140,6 +141,7 @@ def _select_expiry_candle(values: list[dict], expiry_ts: int, now_ts: int, tf: s
 
 def _fetch_td_live_price(symbol: str) -> float:
     """Fetch a tick price for the entry only; exit evaluation uses completed candles."""
+    SafetyGate.require_market_data()
     key = _td_key()
     if not key:
         logging.warning("TD_API_KEY missing; signal cannot be evaluated")
@@ -159,6 +161,7 @@ def _fetch_td_live_price(symbol: str) -> float:
 
 
 def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
+    SafetyGate.require_market_data()
     key = _td_key()
     # One-minute data limits the expiry-price approximation to at most one bar.
     interval = "1min"
