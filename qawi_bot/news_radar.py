@@ -1,5 +1,6 @@
 import time
 import urllib.request
+from unified_bot.safety import SafetyGate
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
@@ -92,6 +93,7 @@ def get_live_market_news() -> str:
             req = urllib.request.Request(
                 url, headers={"User-Agent": "Mozilla/5.0"}
             )
+            SafetyGate.require_external_access("external_http")
             with urllib.request.urlopen(req, timeout=5) as resp:
                 xml_data = resp.read()
 
