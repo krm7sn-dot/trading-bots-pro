@@ -328,6 +328,7 @@ def _evaluation_future_done(row_id: int):
 
 
 def _scheduler_loop():
+    global _scheduler_inflight
     while not _tracker_shutdown_event.is_set():
         with _scheduler_condition:
             while not _scheduler_heap and not _tracker_shutdown_event.is_set():
@@ -343,7 +344,6 @@ def _scheduler_loop():
             executor = _scheduler_executor
             if _tracker_shutdown_event.is_set():
                 return
-            global _scheduler_inflight
             _scheduler_inflight += 1
         try:
             future = executor.submit(_evaluate_after_expiry, *args)
