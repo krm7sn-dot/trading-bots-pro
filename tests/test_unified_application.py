@@ -349,12 +349,13 @@ print("single_application_built_without_polling=True")
     assert "single_application_built_without_polling=True" in result.stdout
 
 
-def test_gold_shutdown_cancels_scanner_and_waits_for_background_tasks(monkeypatch):
+def test_gold_shutdown_cancels_scanner_and_outbox_worker(monkeypatch):
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     from gold_bot import gold_bot as gold
 
     monkeypatch.setattr(gold, "AUTO_SCANNER_ENABLED", True)
     monkeypatch.setattr(gold, "_AUTO_SCANNER_TASK", None)
+    monkeypatch.setattr(gold, "_OUTBOX_TASK", None)
     monkeypatch.setattr(gold, "_BG_TASKS", set())
     lifecycle = []
     monkeypatch.setattr(gold, "start_tracker", lambda: lifecycle.append("start"))
@@ -363,6 +364,8 @@ def test_gold_shutdown_cancels_scanner_and_waits_for_background_tasks(monkeypatc
     async def exercise():
         scanner_started = asyncio.Event()
         scanner_cancelled = asyncio.Event()
+        outbox_started = asyncio.Event()
+        outbox_cancelled = asyncio.Event()
         background_finished = asyncio.Event()
 
         async def fake_scanner(app):
@@ -373,27 +376,84 @@ def test_gold_shutdown_cancels_scanner_and_waits_for_background_tasks(monkeypatc
                 scanner_cancelled.set()
                 raise
 
+        async def fake_outbox_worker(db_path, bot):
+            outbox_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                outbox_cancelled.set()
+                raise
+
         async def fake_background():
             await asyncio.sleep(0)
             background_finished.set()
 
-        monkeypatch.setattr(gold, "auto_scanner_loop", fake_scanner)
-        await gold.post_init(object())
-        await scanner_started.wait()
-        first_task = gold._AUTO_SCANNER_TASK
+        class FakeApp:
+            bot = object()
 
-        # Repeated initialization must not create a second scanner.
-        await gold.post_init(object())
-        assert gold._AUTO_SCANNER_TASK is first_task
+        app = FakeApp()
+        monkeypatch.setattr(gold, "auto_scanner_loop", fake_scanner)
+        monkeypatch.setattr(gold, "run_outbox_worker", fake_outbox_worker)
+        await gold.post_init(app)
+        await scanner_started.wait()
+        await outbox_started.wait()
+        first_scanner_task = gold._AUTO_SCANNER_TASK
+        first_outbox_task = gold._OUTBOX_TASK
+
+        # Repeated initialization must not create duplicate lifecycle tasks.
+        await gold.post_init(app)
+        assert gold._AUTO_SCANNER_TASK is first_scanner_task
+        assert gold._OUTBOX_TASK is first_outbox_task
 
         background_task = asyncio.create_task(fake_background())
         gold._BG_TASKS.add(background_task)
-        await gold.post_shutdown(object())
+        await gold.post_shutdown(app)
 
-        assert first_task.done() and first_task.cancelled()
+        assert first_scanner_task.done() and first_scanner_task.cancelled()
+        assert first_outbox_task.done() and first_outbox_task.cancelled()
         assert scanner_cancelled.is_set()
+        assert outbox_cancelled.is_set()
         assert background_finished.is_set()
         assert lifecycle == ["start", "start", "stop"]
+
+    asyncio.run(exercise())
+
+
+def test_forex_lifecycle_starts_and_stops_outbox_worker(monkeypatch):
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setattr(forex, "_OUTBOX_TASK", None)
+    monkeypatch.setattr(forex, "validate_risk_config", lambda pairs: (True, "ok"))
+    lifecycle = []
+    monkeypatch.setattr(forex, "start_tracker", lambda: lifecycle.append("start"))
+    monkeypatch.setattr(forex, "shutdown_tracker", lambda: lifecycle.append("stop"))
+
+    async def exercise():
+        worker_started = asyncio.Event()
+        worker_cancelled = asyncio.Event()
+
+        async def fake_worker(db_path, bot):
+            worker_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                worker_cancelled.set()
+                raise
+
+        class FakeApp:
+            bot = object()
+
+        app = FakeApp()
+        monkeypatch.setattr(forex, "run_outbox_worker", fake_worker)
+        await forex.post_init(app)
+        await worker_started.wait()
+        task = forex._OUTBOX_TASK
+        await forex.post_shutdown(app)
+
+        assert task.done() and task.cancelled()
+        assert worker_cancelled.is_set()
+        assert lifecycle == ["start", "stop"]
 
     asyncio.run(exercise())
 

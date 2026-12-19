@@ -123,3 +123,28 @@ def test_persistence_failure_never_dispatches(monkeypatch, tmp_path):
             )
     asyncio.run(run())
     assert dispatched is False
+
+
+def test_outbox_worker_recovers_until_lifecycle_stop(monkeypatch):
+    calls = []
+    stop_event = asyncio.Event()
+
+    async def fake_dispatch(db_path, bot, *, limit=20):
+        calls.append((db_path, bot, limit))
+        stop_event.set()
+        return {"claimed": 1, "delivered": 1, "retried": 0}
+
+    monkeypatch.setattr(telegram_outbox, "dispatch_telegram_outbox", fake_dispatch)
+    bot = FakeBot()
+    asyncio.run(telegram_outbox.run_outbox_worker(
+        "signals.sqlite3", bot, interval_seconds=0.01, stop_event=stop_event
+    ))
+
+    assert calls == [("signals.sqlite3", bot, 20)]
+
+
+def test_outbox_worker_rejects_nonpositive_interval():
+    with pytest.raises(ValueError, match="positive"):
+        asyncio.run(telegram_outbox.run_outbox_worker(
+            "signals.sqlite3", FakeBot(), interval_seconds=0
+        ))

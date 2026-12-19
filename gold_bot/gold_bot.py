@@ -6,7 +6,7 @@ from unified_bot.safety import SafetyGate
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.telegram_outbox import (
     persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
-    telegram_message,
+    telegram_message, run_outbox_worker,
 )
 from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from gold_bot.ai_validator import analyze_market_with_gemini
@@ -29,6 +29,7 @@ from gold_bot.news_filter import check_gold_news_status, build_full_news_digest,
 
 _BG_TASKS = set()
 _AUTO_SCANNER_TASK = None
+_OUTBOX_TASK = None
 
 def bg(fn, *args):
     # تشغيل دالة ثقيلة بالخلفية دون تأخير إرسال الإشارة، مع الاحتفاظ بمرجع المهمة
@@ -581,14 +582,19 @@ def _unified_dry_run_enabled() -> bool:
 
 
 async def post_init(app):
-    global _AUTO_SCANNER_TASK
+    global _AUTO_SCANNER_TASK, _OUTBOX_TASK
     if _unified_dry_run_enabled():
-        logging.info("UNIFIED_DRY_RUN enabled; Gold tracker and scanner remain stopped.")
+        logging.info("UNIFIED_DRY_RUN enabled; Gold tracker, outbox worker, and scanner remain stopped.")
         return
     risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
     if not risk_valid:
         logging.error("RISK_CONFIG_INVALID: %s; directional Gold signals will be blocked.", risk_reason)
     start_tracker()
+    if _OUTBOX_TASK is None or _OUTBOX_TASK.done():
+        _OUTBOX_TASK = asyncio.create_task(
+            run_outbox_worker(str(DB_PATH), app.bot),
+            name="gold-telegram-outbox",
+        )
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
         return
@@ -599,16 +605,21 @@ async def post_init(app):
     )
 
 async def post_shutdown(app):
-    global _AUTO_SCANNER_TASK
+    global _AUTO_SCANNER_TASK, _OUTBOX_TASK
     scanner_task = _AUTO_SCANNER_TASK
+    outbox_task = _OUTBOX_TASK
     _AUTO_SCANNER_TASK = None
+    _OUTBOX_TASK = None
     try:
-        if scanner_task is not None and not scanner_task.done():
-            scanner_task.cancel()
-            try:
-                await scanner_task
-            except asyncio.CancelledError:
-                pass
+        for task in (scanner_task, outbox_task):
+            if task is not None and not task.done():
+                task.cancel()
+        for task in (scanner_task, outbox_task):
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
         pending = tuple(_BG_TASKS)
         if pending:

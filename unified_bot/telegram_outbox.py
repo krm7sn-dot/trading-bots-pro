@@ -149,3 +149,33 @@ async def persist_signal_and_dispatch(
         deliveries=[(delivery_key, messages)],
         record_args=record_args,
     )
+
+
+async def run_outbox_worker(
+    db_path: str,
+    bot: Any,
+    *,
+    interval_seconds: float = 10.0,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Drain due deliveries and recover expired leases for the app lifetime.
+
+    The owning bot application starts this only after its live-mode safety gate
+    has passed, and cancels the task during shutdown. No worker starts at import.
+    """
+    if interval_seconds <= 0:
+        raise ValueError("interval_seconds must be positive")
+    while stop_event is None or not stop_event.is_set():
+        try:
+            await dispatch_telegram_outbox(db_path, bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.error("Telegram outbox worker iteration failed (%s)", type(exc).__name__)
+        if stop_event is None:
+            await asyncio.sleep(interval_seconds)
+        else:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            except asyncio.TimeoutError:
+                pass
