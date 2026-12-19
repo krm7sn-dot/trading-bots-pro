@@ -23,7 +23,7 @@ pip install -r requirements.txt
 cd gold_bot
 cp .env.example .env
 # أضف GOLD_BOT_TOKEN و TD_API_KEY و ADMIN_ID محلياً
-python gold_bot.py
+python -m gold_bot.gold_bot
 ```
 
 ## إعداد Qawi
@@ -32,7 +32,7 @@ python gold_bot.py
 cd qawi_bot
 cp .env.example .env
 # أضف QAWI_BOT_TOKEN و TD_API_KEY و ADMIN_ID محلياً
-python signal_bot.py
+python -m qawi_bot.signal_bot
 ```
 
 لا تضع مفاتيحك داخل الكود ولا تشارك ملفات `.env`. يجب أن يكون `GOLD_BOT_TOKEN` و`QAWI_BOT_TOKEN` توكنين مختلفين تماماً؛ لا تستخدم متغير `BOT_TOKEN` عاماً لكلا البوتين. `ADMIN_ID` إلزامي ويجب أن يكون رقم مستخدمك الشخصي في Telegram؛ يمنع التشغيل إذا لم يتم ضبطه. تتم مقارنة هوية المستخدم لا رقم المجموعة.
