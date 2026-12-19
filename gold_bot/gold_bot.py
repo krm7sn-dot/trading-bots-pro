@@ -608,9 +608,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     query = update.callback_query
     cid = query.message.chat_id
 
