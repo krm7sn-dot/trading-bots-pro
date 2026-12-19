@@ -216,7 +216,7 @@ def test_provider_coordinator_deduplicates_raw_byte_responses(monkeypatch):
     body = b"<rss><channel><title>market</title></channel></rss>"
     monkeypatch.setattr(
         urllib.request, "urlopen",
-        lambda request, timeout: (calls.append(request.full_url) or _Response({}) if False else _BytesResponse(body)),
+        lambda request, timeout: (calls.append(request.full_url) or _BytesResponse(body)),
     )
     coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
     first = coordinator.request_bytes("market_news", _request(), timeout=1)
