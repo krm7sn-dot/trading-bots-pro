@@ -538,7 +538,10 @@ def test_unified_dry_run_main_never_starts_polling(monkeypatch):
             raise AssertionError("polling must not start in dry-run mode")
 
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
-    monkeypatch.setattr(unified_application, "build_application", lambda: PollingMustNotStart())
+    monkeypatch.setattr(
+        unified_application, "build_application",
+        lambda **kwargs: PollingMustNotStart(),
+    )
     unified_application.main()
 
 
@@ -625,7 +628,7 @@ def test_engine_config_scopes_are_immutable_and_do_not_mutate_process_environmen
     )
 
     env_file = tmp_path / ".env"
-    env_file.write_text("ROOT_ONLY=from-file\\n", encoding="utf-8")
+    env_file.write_text("ROOT_ONLY=from-file\n", encoding="utf-8")
     before = dict(os.environ)
     root = load_root_environment(env_file)
     assert root["ROOT_ONLY"] == "from-file"
