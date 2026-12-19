@@ -183,6 +183,8 @@ def _fetch_td_expiry_close(symbol: str, tf: str, expiry_ts: int) -> float:
 _EVALUATION_LEASE_SECONDS = 120
 # Set only by explicit lifecycle calls; importing this module stays inert.
 _tracker_shutdown_event = threading.Event()
+# Serialize lifecycle transitions so a restart cannot revive workers being stopped.
+_tracker_lifecycle_lock = threading.RLock()
 
 def _claim_evaluation(row_id: int):
     """Atomically claim one pending evaluation."""
@@ -490,31 +492,36 @@ def resume_pending_signals():
 
 def start_tracker():
     """Initialize storage and resume pending evaluations during application startup."""
-    with _scheduler_condition:
-        _tracker_shutdown_event.clear()
-    try:
-        return resume_pending_signals()
-    except Exception:
-        shutdown_tracker()
-        raise
+    with _tracker_lifecycle_lock:
+        with _scheduler_condition:
+            _tracker_shutdown_event.clear()
+        try:
+            return resume_pending_signals()
+        except Exception:
+            shutdown_tracker()
+            raise
 
 
 def shutdown_tracker(wait: bool = True):
     """Stop scheduling and drain/cancel workers; safe to call more than once."""
     global _scheduler_executor, _scheduler_thread
-    with _scheduler_condition:
-        _tracker_shutdown_event.set()
-        _scheduler_heap.clear()
-        _scheduler_ids.clear()
-        thread = _scheduler_thread
-        executor = _scheduler_executor
-        _scheduler_thread = None
-        _scheduler_executor = None
-        _scheduler_condition.notify_all()
-    if thread is not None and thread is not threading.current_thread():
-        thread.join(timeout=5)
-    if executor is not None:
-        executor.shutdown(wait=wait, cancel_futures=True)
+    # Keep the lifecycle lock until the old executor has fully shut down. If a
+    # restart cleared the shared stop event before this point, old workers could
+    # resume and overlap the new scheduler.
+    with _tracker_lifecycle_lock:
+        with _scheduler_condition:
+            _tracker_shutdown_event.set()
+            _scheduler_heap.clear()
+            _scheduler_ids.clear()
+            thread = _scheduler_thread
+            executor = _scheduler_executor
+            _scheduler_thread = None
+            _scheduler_executor = None
+            _scheduler_condition.notify_all()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
+        if executor is not None:
+            executor.shutdown(wait=wait, cancel_futures=True)
 
 
 def record_signal(
