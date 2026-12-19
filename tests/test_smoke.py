@@ -264,6 +264,7 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
             )
             monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-{index}.sqlite3")
             monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+            monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
             monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
             monkeypatch.setattr(
                 tracker, "_fetch_td_expiry_close",
@@ -278,8 +279,10 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
                 )
                 row_id = cursor.lastrowid
 
+            # _evaluate_after_expiry waits until expiry + 63 seconds.
+            # With the frozen clock at 10_000, use an already-due expiry.
             tracker._evaluate_after_expiry(
-                row_id, "TEST", "5m", direction, entry, 10_000
+                row_id, "TEST", "5m", direction, entry, 9_937
             )
             with tracker._connect() as conn:
                 row = conn.execute(
@@ -287,6 +290,24 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
                 ).fetchone()
             assert row[1] == expected, (bot, direction, entry, exit_price, row)
             assert row[0] == (exit_price if exit_price > 0 else None)
+
+
+def test_tracker_shutdown_interrupts_expiry_wait_for_both_trackers():
+    import threading
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_shutdown_wait_test",
+            ROOT / bot / "signal_tracker.py",
+        )
+        worker = threading.Thread(
+            target=tracker._evaluate_after_expiry,
+            args=(1, "TEST", "5m", "CALL", 100.0, 4_000_000_000),
+        )
+        worker.start()
+        tracker._tracker_shutdown_event.set()
+        worker.join(timeout=2)
+        assert not worker.is_alive(), f"{bot} expiry wait ignored shutdown"
 
 
 def test_sensitive_telegram_handlers_require_admin_guard():
@@ -400,6 +421,13 @@ def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatc
 
         monkeypatch.setattr(tracker, "_fetch_td_expiry_close", fetch_once)
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: actual_sleep(0.01))
+        # A losing worker polls the active lease; keep that retry wait short
+        # in this deterministic concurrency test without changing production.
+        monkeypatch.setattr(
+            tracker._tracker_shutdown_event,
+            "wait",
+            lambda timeout=None: (actual_sleep(min(timeout or 0.01, 0.01)) or False),
+        )
         expiry = 1000 + tracker.TF_SECONDS["5m"]
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
@@ -496,6 +524,7 @@ def test_expiry_evaluation_retries_temporary_missing_prices_for_both_bots(tmp_pa
         tracker = load(f"{bot}_retry_test", ROOT / bot / "signal_tracker.py")
         monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-retry.sqlite3")
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
         monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
         tracker.init_db()
         with tracker._connect() as conn:
@@ -513,7 +542,7 @@ def test_expiry_evaluation_retries_temporary_missing_prices_for_both_bots(tmp_pa
             return next(attempts)
 
         monkeypatch.setattr(tracker, "_fetch_td_expiry_close", flaky_fetch)
-        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 9_937)
         with tracker._connect() as conn:
             row = conn.execute(
                 "SELECT exit_price,result FROM signals WHERE id=?", (row_id,)
@@ -576,6 +605,7 @@ def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkey
         tracker = load(f"{bot}_worker_retry_test", ROOT / bot / "signal_tracker.py")
         monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-worker-retry.sqlite3")
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
         monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
         tracker.init_db()
         with tracker._connect() as conn:
@@ -595,7 +625,7 @@ def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkey
             return real_complete(*args)
 
         monkeypatch.setattr(tracker, "_complete_evaluation", flaky_complete)
-        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 10_000)
+        tracker._evaluate_after_expiry(row_id, "TEST", "5m", "CALL", 100.0, 9_937)
         with tracker._connect() as conn:
             row = conn.execute("SELECT exit_price,result FROM signals WHERE id=?", (row_id,)).fetchone()
             claim = conn.execute("SELECT 1 FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
