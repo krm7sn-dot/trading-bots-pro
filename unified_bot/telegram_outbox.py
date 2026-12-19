@@ -6,6 +6,7 @@ Call persist_signal_and_dispatch() from an already-running application handler.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Callable
 
 from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup
@@ -69,9 +70,15 @@ async def _send_message(bot: Any, message: dict[str, Any]) -> None:
             chat_id=chat_id, text=str(message["text"]), reply_markup=markup
         )
     elif kind == "sticker":
-        await bot.send_sticker(chat_id=chat_id, sticker=str(message["file_id"]))
+        try:
+            await bot.send_sticker(chat_id=chat_id, sticker=str(message["file_id"]))
+        except Exception as exc:
+            logging.warning("Outbox sticker delivery failed (%s)", type(exc).__name__)
     elif kind == "photo":
-        await bot.send_photo(chat_id=chat_id, photo=str(message["file_id"]))
+        try:
+            await bot.send_photo(chat_id=chat_id, photo=str(message["file_id"]))
+        except Exception as exc:
+            logging.warning("Outbox photo delivery failed (%s)", type(exc).__name__)
     else:
         raise ValueError("unsupported Telegram outbox message kind")
 
