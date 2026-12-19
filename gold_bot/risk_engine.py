@@ -256,6 +256,7 @@ def evaluate_daily_risk(
             "allowed": False,
             "reason": f"Risk data/configuration unavailable ({type(exc).__name__}); signal blocked.",
             "trades": 0,
+            "rejected_rows": 0,
             "gross_return_pct": 0.0,
             "spread_cost_pct": 0.0,
             "commission_cost_pct": 0.0,
@@ -275,6 +276,7 @@ def format_daily_risk_report(report: dict, bot_name: str) -> str:
     return (
         f"\n\n📉 {bot_name} — ملخص المخاطر اليومي (UTC)\n"
         f"الصفقات المقيمة: {report.get('trades', 0)}\n"
+        f"الصفوف المرفوضة: {report.get('rejected_rows', 0)}\n"
         f"العائد الإجمالي: {report.get('gross_return_pct', 0.0):.4f}%\n"
         f"تكلفة السبريد: {report.get('spread_cost_pct', 0.0):.4f}%\n"
         f"العمولات: {report.get('commission_cost_pct', 0.0):.4f}%\n"
