@@ -1,6 +1,7 @@
 from unified_bot.config import current_engine_environment, engine_env_get
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
+from unified_bot.provider import request_json
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.health import build_health_snapshot, format_health_report
@@ -277,9 +278,8 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
         "timezone": "Asia/Baghdad",
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
-    SafetyGate.require_external_access("external_http")
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    data = request_json("twelve_data", request, timeout=8)
     if "values" not in data or len(data["values"]) < 20:
         return []
     candles = list(reversed(data["values"]))
