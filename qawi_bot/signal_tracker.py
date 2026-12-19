@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from unified_bot.safety import SafetyGate
+from unified_bot.outbox import enqueue_in_transaction, init_outbox
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 _PROJECT_DIR = Path(__file__).resolve().parent
@@ -574,6 +575,7 @@ def shutdown_tracker(wait: bool = True):
 def record_signal(
     bot: str, symbol: str, tf: str, direction: str, reason: str = "",
     signal_ts: int | None = None,
+    outbox_items: list[tuple[str, dict]] | None = None,
 ):
     """Record the quote-received time separately from when the signal was confirmed."""
     tf = tf if tf == "1M" else str(tf).lower()
@@ -592,7 +594,10 @@ def record_signal(
     if entry <= 0:
         logging.warning("Skipping %s: no valid entry price", symbol)
         return False
-    # Serialize duplicate detection and insertion atomically.
+    # Initialize the shared schema before opening the signal write transaction.
+    if outbox_items:
+        init_outbox(DB_PATH)
+    # Signal persistence and all delivery intents commit or roll back together.
     expiry = _expiry_timestamp(entry_ts, tf)
     with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -600,13 +605,20 @@ def record_signal(
             "SELECT id FROM signals WHERE bot=? AND symbol=? AND tf=? AND direction=? AND ts>? LIMIT 1",
             (bot, symbol, tf, direction, entry_ts - int(duration * 0.85)),
         ).fetchone()
-        if duplicate:
-            return True
-        cur = conn.execute(
-            "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason,decision_ts) VALUES(?,?,?,?,?,?,?,?,?)",
-            (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
-        )
-        row_id = cur.lastrowid
-    _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
+        is_new = duplicate is None
+        if is_new:
+            cur = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result,reason,decision_ts) VALUES(?,?,?,?,?,?,?,?,?)",
+                (entry_ts, bot, symbol, tf, direction, entry, "PENDING", str(reason)[:250], decision_ts),
+            )
+            row_id = int(cur.lastrowid)
+        else:
+            row_id = int(duplicate[0])
+        for delivery_key, payload in outbox_items or ():
+            enqueue_in_transaction(
+                conn, f"signal:{row_id}:{delivery_key}", payload
+            )
+    if is_new:
+        _schedule_evaluation(row_id, symbol, tf, direction, entry, expiry)
     return True
 
