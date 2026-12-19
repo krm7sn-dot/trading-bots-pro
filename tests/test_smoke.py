@@ -576,7 +576,7 @@ def test_tracker_failed_worker_releases_only_its_own_claim(tmp_path, monkeypatch
 def test_stats_use_the_same_expanded_database_path_as_tracker():
     for bot, filename in (("gold_bot", "gold_bot.py"), ("qawi_bot", "signal_bot.py")):
         source = (ROOT / bot / filename).read_text(encoding="utf-8")
-        assert "from signal_tracker import DB_PATH, record_signal" in source
+        assert f"from {path.parent.name}.signal_tracker import DB_PATH, record_signal" in source
         assert "sqlite3.connect(str(DB_PATH), timeout=30)" in source
 
 
