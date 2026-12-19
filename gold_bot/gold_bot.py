@@ -104,6 +104,9 @@ _HTF_CACHE = {}
 def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     if direction not in ("CALL", "PUT"):
         return direction, report
+    config_valid, config_reason = validate_risk_config(("XAU/USD",))
+    if not config_valid:
+        return "WAIT", report + "\n\n⛔ RISK_CONFIG_INVALID: " + config_reason
     risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"), required_symbols=("XAU/USD",))
     if not risk["allowed"]:
         return "WAIT", report + "\n\n⛔ Zaqora Gold — حظر المخاطر: " + risk["reason"]
@@ -605,9 +608,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     query = update.callback_query
     cid = query.message.chat_id
 

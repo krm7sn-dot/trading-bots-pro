@@ -496,9 +496,9 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(message, reply_markup=timeframes_reply_keyboard(pair))
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     query = update.callback_query
     await query.answer()
 
@@ -626,9 +626,9 @@ def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tupl
     return found[0][0], found[0][1], found
 
 async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     if not update.message or not update.message.photo:
         return
     photo = update.message.photo[-1]
@@ -712,9 +712,9 @@ def save_otc(data: dict[str, list[float]]) -> None:
 OTC_MANUAL: dict[str, list[float]] = load_otc()
 
 async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    SafetyGate.require_telegram_send()
     if not is_admin(update):
         return
+    SafetyGate.require_telegram_send()
     if not update.message or not update.message.text:
         return
     txt = update.message.text.strip()
