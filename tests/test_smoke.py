@@ -264,7 +264,7 @@ def test_expiry_evaluation_classifies_results_for_both_trackers(tmp_path, monkey
             )
             monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-{index}.sqlite3")
             monkeypatch.setattr(tracker.time, "sleep", lambda seconds: None)
-        monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
+            monkeypatch.setattr(tracker._tracker_shutdown_event, "wait", lambda timeout=None: False)
             monkeypatch.setattr(tracker.time, "time", lambda: 10_000)
             monkeypatch.setattr(
                 tracker, "_fetch_td_expiry_close",
