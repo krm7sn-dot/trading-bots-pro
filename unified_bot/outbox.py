@@ -169,6 +169,62 @@ def claim_pending(
     return claimed
 
 
+def renew_leases(
+    db_path: str | Path,
+    item_ids: list[int],
+    lease_owner: str,
+    *,
+    lease_seconds: int,
+    now: int | None = None,
+) -> int:
+    """Extend leases still owned and unexpired by this dispatcher."""
+    if lease_seconds < 1:
+        raise ValueError("lease_seconds must be positive")
+    if not item_ids:
+        return 0
+    timestamp = int(time.time()) if now is None else int(now)
+    renewed = 0
+    with _managed_connection(db_path) as conn:
+        for item_id in item_ids:
+            cursor = conn.execute(
+                """UPDATE delivery_outbox SET lease_until=?
+                   WHERE id=? AND state='inflight' AND lease_owner=?
+                     AND lease_until > ?""",
+                (timestamp + lease_seconds, item_id, lease_owner, timestamp),
+            )
+            renewed += cursor.rowcount
+    return renewed
+
+
+async def _keep_claimed_leases_alive(
+    db_path: str | Path,
+    items: list[dict[str, Any]],
+    *,
+    lease_seconds: int,
+    stop_event: asyncio.Event,
+) -> None:
+    """Renew the whole claimed batch while sequential remote sends are pending."""
+    if not items:
+        return
+    item_ids = [int(item["id"]) for item in items]
+    owner = str(items[0]["lease_owner"])
+    interval = max(0.1, lease_seconds / 3)
+    while True:
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            return
+        except asyncio.TimeoutError:
+            try:
+                await asyncio.to_thread(
+                    renew_leases, db_path, item_ids, owner,
+                    lease_seconds=lease_seconds,
+                )
+            except Exception as exc:
+                # Never log paths, payloads, or database exception text.
+                import logging
+                logging.warning("Outbox lease renewal failed (%s)", type(exc).__name__)
+
+
 def mark_delivered(
     db_path: str | Path, item_id: int, lease_owner: str, *, now: int | None = None
 ) -> bool:
@@ -236,22 +292,33 @@ async def dispatch_pending(
         max_attempts=max_attempts,
     )
     delivered = retried = 0
-    for item in items:
-        try:
-            await sender(item["payload"])
-        except Exception as exc:
-            delay = min(3600, 2 ** min(item["attempt"], 10))
-            await asyncio.to_thread(
-                release_for_retry, db_path, item["id"], item["lease_owner"],
-                error_type=type(exc).__name__, retry_delay=delay,
-                max_attempts=max_attempts,
-            )
-            retried += 1
-            continue
-        marked = await asyncio.to_thread(
-            mark_delivered, db_path, item["id"], item["lease_owner"]
+    stop_renewal = asyncio.Event()
+    renewal_task = asyncio.create_task(
+        _keep_claimed_leases_alive(
+            db_path, items, lease_seconds=lease_seconds,
+            stop_event=stop_renewal,
         )
-        if not marked:
-            raise OutboxError("Delivery completed but its lease was no longer owned")
-        delivered += 1
+    )
+    try:
+        for item in items:
+            try:
+                await sender(item["payload"])
+            except Exception as exc:
+                delay = min(3600, 2 ** min(item["attempt"], 10))
+                await asyncio.to_thread(
+                    release_for_retry, db_path, item["id"], item["lease_owner"],
+                    error_type=type(exc).__name__, retry_delay=delay,
+                    max_attempts=max_attempts,
+                )
+                retried += 1
+                continue
+            marked = await asyncio.to_thread(
+                mark_delivered, db_path, item["id"], item["lease_owner"]
+            )
+            if not marked:
+                raise OutboxError("Delivery completed but its lease was no longer owned")
+            delivered += 1
+    finally:
+        stop_renewal.set()
+        await renewal_task
     return {"claimed": len(items), "delivered": delivered, "retried": retried}
