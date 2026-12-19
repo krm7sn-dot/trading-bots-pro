@@ -481,9 +481,7 @@ def start_tracker():
     try:
         return resume_pending_signals()
     except Exception:
-        _tracker_shutdown_event.set()
-        with _scheduler_condition:
-            _scheduler_condition.notify_all()
+        shutdown_tracker()
         raise
 
 
