@@ -771,11 +771,21 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if upper_txt in pair_map:
         chosen = pair_map[upper_txt]
         context.user_data["pair"] = chosen
+        context.user_data["otc_close_only_mode"] = False
         await update.message.reply_text(f"{_pair_with_flags(chosen)}", reply_markup=timeframes_reply_keyboard(chosen))
         return
     tf_aliases = {"1":"1min","1M":"1min","1MIN":"1min","5":"5min","5M":"5min","5MIN":"5min","15":"15min","15M":"15min","15MIN":"15min","30":"30min","30M":"30min","30MIN":"30min","60":"1H","1H":"1H","1HR":"1H","240":"4H","4H":"4H","4HR":"4H"}
     if upper_txt in tf_aliases:
         pair = context.user_data.get("pair", DEFAULT_PAIR)
+        close_only_mode = context.user_data.get(
+            "otc_close_only_mode", pair in OTC_MANUAL
+        )
+        if close_only_mode:
+            await update.message.reply_text(
+                "بيانات OTC المحفوظة تحتوي أسعار إغلاق فقط، ولا تكفي لإصدار إشارة موثوقة. "
+                "لم يتم استخدام بيانات سوق خارجي. اختر الزوج مجدداً للعودة إلى تحليل السوق الحقيقي."
+            )
+            return
         tf = tf_aliases[upper_txt]
         ai_context = {}
         direction, note = await asyncio.to_thread(
@@ -835,6 +845,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if txt.lower() in ("reset", "مسح"):
         OTC_MANUAL.pop(pair, None)
         save_otc(OTC_MANUAL)
+        context.user_data["otc_close_only_mode"] = False
         await update.message.reply_text(f"تم مسح إغلاقات {pair}.")
         return
 
@@ -846,6 +857,7 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
     current = nums[-60:] if len(nums) >= 25 else (current + nums)[-60:]
     OTC_MANUAL[pair] = current
     save_otc(OTC_MANUAL)
+    context.user_data["otc_close_only_mode"] = True
 
     if len(current) < 25:
         await update.message.reply_text(f"المحفوظ لـ {pair}: {len(current)}/25 إغلاق.")
