@@ -93,3 +93,17 @@ def test_init_is_repeatable_and_rejects_empty_idempotency_key(tmp_path):
     init_outbox(db)
     with pytest.raises(ValueError, match="must not be empty"):
         enqueue(db, " ", {"text": "x"})
+
+
+def test_stale_lease_owner_cannot_acknowledge_reclaimed_delivery(tmp_path):
+    from unified_bot.outbox import mark_delivered
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "signal:4", {"text": "CALL"}, now=10)
+    stale = claim_pending(db, now=10, lease_seconds=5)[0]
+    current = claim_pending(db, now=15, lease_seconds=30)[0]
+
+    assert stale["id"] == current["id"]
+    assert not mark_delivered(db, stale["id"], stale["lease_owner"], now=16)
+    assert mark_delivered(db, current["id"], current["lease_owner"], now=16)
+    assert _rows(db)[0][1] == "delivered"
