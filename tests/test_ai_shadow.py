@@ -239,3 +239,36 @@ def test_new_market_analyzer_invalid_response_and_network_failure(
     ]
     assert records[-1]["reason"] == "TimeoutError"
     assert "simulated timeout" not in audit.read_text()
+
+
+
+def test_forex_market_ai_uses_qawi_setting_in_unified_mode(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
+    monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "1")
+    monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
+    module = importlib.import_module("qawi_bot.signal_bot")
+    calls = {}
+
+    def fake_snapshot(**kwargs):
+        calls["snapshot"] = kwargs
+        return {"schema_version": 1}
+
+    def fake_analyze(pair, timeframe, direction, snapshot):
+        calls["analyze"] = (pair, timeframe, direction, snapshot)
+        return {"signal_assessment": "supports"}
+
+    monkeypatch.setattr(module, "build_market_snapshot", fake_snapshot)
+    monkeypatch.setattr(module, "analyze_market_with_gemini", fake_analyze)
+
+    result = module._run_forex_market_ai(
+        "EUR/USD",
+        "5min",
+        "CALL",
+        "technical note",
+        {"timeframe": "5min", "ltf": [], "htf": [], "htf_timeframe": "4h"},
+    )
+
+    assert result == {"signal_assessment": "supports"}
+    assert calls["analyze"][0:3] == ("EUR/USD", "5min", "CALL")
