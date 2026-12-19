@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -215,9 +216,10 @@ def build_application(
     token: str | None = None,
     admin_id: int | None = None,
     engines: Any | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> Application:
     """Build one application without starting polling or making network calls."""
-    root_environment = load_root_environment()
+    root_environment = dict(environ) if environ is not None else load_root_environment()
     SafetyGate.configure_environment(root_environment)
 
     if token is None or admin_id is None:
@@ -314,8 +316,9 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s [ZAQORA] %(levelname)s %(name)s: %(message)s",
     )
-    app = build_application()
-    if parse_bool(load_root_environment().get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
+    environment = load_root_environment()
+    app = build_application(environ=environment)
+    if parse_bool(environment.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
         print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
         return
     print("Zaqora Trading unified Telegram application is ready.")
