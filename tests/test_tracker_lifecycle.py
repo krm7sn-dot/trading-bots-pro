@@ -1,0 +1,50 @@
+"""Regression tests for explicit, import-safe signal tracker lifecycle."""
+from __future__ import annotations
+
+import importlib.util
+import sqlite3
+import threading
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TRACKERS = (
+    ROOT / "gold_bot" / "signal_tracker.py",
+    ROOT / "qawi_bot" / "signal_tracker.py",
+)
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_import_does_not_open_database_start_threads_or_call_network(tracker_path):
+    module_name = f"isolated_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+
+    with (
+        patch.object(sqlite3, "connect", side_effect=AssertionError("database opened during import")),
+        patch.object(threading.Thread, "start", side_effect=AssertionError("thread started during import")),
+        patch.object(urllib.request, "urlopen", side_effect=AssertionError("network called during import")),
+    ):
+        spec.loader.exec_module(module)
+
+    assert callable(module.start_tracker)
+    assert callable(module.shutdown_tracker)
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempotent(tracker_path):
+    module_name = f"lifecycle_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with patch.object(module, "resume_pending_signals", return_value=3) as resume:
+        assert module.start_tracker() == 3
+        resume.assert_called_once_with()
+
+    module.shutdown_tracker()
+    module.shutdown_tracker()
