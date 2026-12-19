@@ -19,10 +19,13 @@ _ENGINE_ENV = current_engine_environment("forex")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
-    """Read this engine's immutable settings snapshot."""
-    return engine_env_get(f"{_ENGINE_PREFIX}_{name}", default, _ENGINE_ENV) or (
-        engine_env_get(name, default, _ENGINE_ENV) if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1" else default
-    )
+    """Read an engine-specific setting, with legacy fallback only in standalone mode."""
+    prefixed_name = f"{_ENGINE_PREFIX}_{name}"
+    if prefixed_name in _ENGINE_ENV:
+        return engine_env_get(prefixed_name, default, _ENGINE_ENV)
+    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1":
+        return engine_env_get(name, default, _ENGINE_ENV)
+    return default
 
 
 VALID_SIGNALS = {"CALL", "PUT", "WAIT"}
