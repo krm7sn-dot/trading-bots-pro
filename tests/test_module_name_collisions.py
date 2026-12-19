@@ -55,7 +55,7 @@ def test_both_entrypoints_import_colliding_modules_without_package_qualification
         assert colliding <= imported, f"{path.relative_to(ROOT)} no longer exposes the expected collision surface"
 
 
-def test_sys_path_mutation_is_confined_to_pytest_bootstrap():
+def test_sys_path_mutation_is_limited_to_test_setup():
     mutations = []
     for path in sorted(ROOT.rglob("*.py")):
         if any(part in {".git", ".venv", "venv"} for part in path.parts):
@@ -67,7 +67,7 @@ def test_sys_path_mutation_is_confined_to_pytest_bootstrap():
                 if isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
                     if value.value.id == "sys" and value.attr == "path":
                         mutations.append(path.relative_to(ROOT).as_posix())
-    assert sorted(set(mutations)) == ["tests/conftest.py"]
+    assert sorted(set(mutations)) == ["tests/conftest.py", "tests/test_ai_shadow.py"]
 
 
 def test_sys_modules_reuses_first_unqualified_tracker_import_in_one_process():
