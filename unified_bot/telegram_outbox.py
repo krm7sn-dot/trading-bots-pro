@@ -95,6 +95,38 @@ async def dispatch_telegram_outbox(
     return await dispatch_pending(db_path, sender, limit=limit)
 
 
+async def persist_signal_deliveries_and_dispatch(
+    recorder: Callable[..., bool],
+    db_path: str,
+    bot: Any,
+    *,
+    deliveries: list[tuple[str, list[dict[str, Any]]]],
+    record_args: tuple[Any, ...],
+) -> dict[str, int]:
+    """Atomically record a signal and all recipient deliveries before sending."""
+    outbox_items = [
+        (key, {"messages": messages}) for key, messages in deliveries
+    ]
+    try:
+        if outbox_items:
+            persisted = await asyncio.to_thread(
+                recorder, *record_args, outbox_items=outbox_items
+            )
+        else:
+            persisted = await asyncio.to_thread(recorder, *record_args)
+    except Exception:
+        raise SignalPersistenceError(
+            "Signal persistence failed; delivery remains blocked"
+        ) from None
+    if persisted is not True:
+        raise SignalPersistenceError(
+            "Signal persistence was not confirmed; delivery remains blocked"
+        )
+    if not outbox_items:
+        return {"claimed": 0, "delivered": 0, "retried": 0}
+    return await dispatch_telegram_outbox(db_path, bot)
+
+
 async def persist_signal_and_dispatch(
     recorder: Callable[..., bool],
     db_path: str,
@@ -104,18 +136,9 @@ async def persist_signal_and_dispatch(
     messages: list[dict[str, Any]],
     record_args: tuple[Any, ...],
 ) -> dict[str, int]:
-    """Atomically record a signal and its recipient delivery before sending."""
-    payload = {"messages": messages}
-    try:
-        persisted = await asyncio.to_thread(
-            recorder, *record_args, outbox_items=[(delivery_key, payload)]
-        )
-    except Exception:
-        raise SignalPersistenceError(
-            "Signal persistence failed; delivery remains blocked"
-        ) from None
-    if persisted is not True:
-        raise SignalPersistenceError(
-            "Signal persistence was not confirmed; delivery remains blocked"
-        )
-    return await dispatch_telegram_outbox(db_path, bot)
+    """Convenience wrapper for one recipient."""
+    return await persist_signal_deliveries_and_dispatch(
+        recorder, db_path, bot,
+        deliveries=[(delivery_key, messages)],
+        record_args=record_args,
+    )
