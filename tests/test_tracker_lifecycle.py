@@ -160,3 +160,21 @@ def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tm
     # Windows refuses to unlink an open SQLite file; success confirms init_db closed it.
     database.unlink()
     assert not database.exists()
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, monkeypatch):
+    module_name = f"stats_snapshot_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    database = tmp_path / tracker_path.parent.name / "stats.sqlite3"
+    monkeypatch.setattr(module, "DB_PATH", database)
+    grouped, last5 = module.fetch_stats_snapshot()
+
+    assert grouped == []
+    assert last5 == []
+    # On Windows, unlink fails if the helper left its SQLite handle open.
+    database.unlink()
+    assert not database.exists()
