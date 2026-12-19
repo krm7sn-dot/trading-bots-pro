@@ -46,7 +46,7 @@ def bg(fn, *args):
 
 _ENGINE_ENV = current_engine_environment()
 BOT_TOKEN = engine_env_get("GOLD_BOT_TOKEN", "", _ENGINE_ENV).strip()
-ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip().isdigit() else None
+ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
 
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
