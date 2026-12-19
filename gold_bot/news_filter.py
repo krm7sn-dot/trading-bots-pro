@@ -1,6 +1,5 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
-from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_bytes, request_json, request_json_data
 from unified_bot.config import current_engine_environment, engine_env_get
 
