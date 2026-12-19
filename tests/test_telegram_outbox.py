@@ -148,3 +148,76 @@ def test_outbox_worker_rejects_nonpositive_interval():
         asyncio.run(telegram_outbox.run_outbox_worker(
             "signals.sqlite3", FakeBot(), interval_seconds=0
         ))
+
+
+@pytest.mark.parametrize("kind", ["sticker", "photo"])
+def test_failed_media_delivery_is_retried_not_marked_delivered(
+    monkeypatch, tmp_path, kind
+):
+    import sqlite3
+    from unified_bot.outbox import enqueue
+
+    class FailingMediaBot(FakeBot):
+        async def send_sticker(self, **kwargs):
+            raise RuntimeError("Telegram unavailable")
+
+        async def send_photo(self, **kwargs):
+            raise RuntimeError("Telegram unavailable")
+
+    monkeypatch.setattr(
+        telegram_outbox.SafetyGate, "require_telegram_send", lambda: None
+    )
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "media:1", {
+        "messages": [{
+            "kind": kind,
+            "chat_id": 123,
+            "file_id": "media-id",
+        }]
+    })
+
+    result = asyncio.run(
+        telegram_outbox.dispatch_telegram_outbox(str(db), FailingMediaBot())
+    )
+
+    assert result == {"claimed": 1, "delivered": 0, "retried": 1}
+    with sqlite3.connect(db) as conn:
+        state, attempts, last_error = conn.execute(
+            "SELECT state, attempts, last_error FROM delivery_outbox"
+        ).fetchone()
+    assert state == "pending"
+    assert attempts == 1
+    assert last_error == "RuntimeError"
+
+
+def test_optional_media_failure_does_not_block_durable_signal_text(
+    monkeypatch, tmp_path
+):
+    import sqlite3
+    from unified_bot.outbox import enqueue
+
+    class StickerFailureBot(FakeBot):
+        async def send_sticker(self, **kwargs):
+            raise RuntimeError("Telegram media unavailable")
+
+    monkeypatch.setattr(
+        telegram_outbox.SafetyGate, "require_telegram_send", lambda: None
+    )
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "signal-with-optional-media", {
+        "messages": [
+            {"kind": "sticker", "chat_id": 123, "file_id": "sticker-id"},
+            {"kind": "text", "chat_id": 123, "text": "CALL signal"},
+        ]
+    })
+
+    result = asyncio.run(
+        telegram_outbox.dispatch_telegram_outbox(str(db), StickerFailureBot())
+    )
+
+    assert result == {"claimed": 1, "delivered": 1, "retried": 0}
+    with sqlite3.connect(db) as conn:
+        state = conn.execute(
+            "SELECT state FROM delivery_outbox"
+        ).fetchone()[0]
+    assert state == "delivered"

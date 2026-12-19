@@ -7,7 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system --gid 10001 zaqora \
+# Forex image-pair detection invokes the Tesseract CLI at runtime.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y tesseract-ocr \
+    && tesseract --version \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 zaqora \
     && useradd --system --uid 10001 --gid zaqora --home-dir /app --no-create-home zaqora \
     && mkdir -p /app/gold_bot/data /app/qawi_bot/data \
     && chown -R zaqora:zaqora /app
