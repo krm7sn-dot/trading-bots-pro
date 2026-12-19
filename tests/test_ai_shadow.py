@@ -9,7 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def load_validator(bot, name):
     # Import through the package so internal sibling imports resolve exactly
     # as they do in the unified application.
-    return importlib.import_module(f"{bot}.ai_validator")
+    module = importlib.import_module(f"{bot}.ai_validator")
+    # These tests exercise standalone runtime environment reads. Reload so a
+    # prior unified-engine import scope cannot leak its immutable snapshot.
+    return importlib.reload(module)
 
 class FakeResponse:
     def __init__(self, payload):
