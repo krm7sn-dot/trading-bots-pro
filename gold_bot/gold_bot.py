@@ -22,6 +22,7 @@ from gold_bot.gold_ultra_engine import GoldUltraEngine
 from gold_bot.news_filter import check_gold_news_status, build_full_news_digest, get_zaqora_exclusive_calendar, get_breaking_gold_news
 
 _BG_TASKS = set()
+_AUTO_SCANNER_TASK = None
 
 def bg(fn, *args):
     # تشغيل دالة ثقيلة بالخلفية دون تأخير إرسال الإشارة، مع الاحتفاظ بمرجع المهمة
@@ -527,14 +528,34 @@ async def auto_scanner_loop(app):
             logging.error("Radar loop error (%s)", type(e).__name__)
 
 async def post_init(app):
+    global _AUTO_SCANNER_TASK
     start_tracker()
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
         return
-    asyncio.create_task(auto_scanner_loop(app))
+    if _AUTO_SCANNER_TASK is not None and not _AUTO_SCANNER_TASK.done():
+        return
+    _AUTO_SCANNER_TASK = asyncio.create_task(
+        auto_scanner_loop(app), name="gold-auto-scanner"
+    )
 
 async def post_shutdown(app):
-    shutdown_tracker()
+    global _AUTO_SCANNER_TASK
+    scanner_task = _AUTO_SCANNER_TASK
+    _AUTO_SCANNER_TASK = None
+    try:
+        if scanner_task is not None and not scanner_task.done():
+            scanner_task.cancel()
+            try:
+                await scanner_task
+            except asyncio.CancelledError:
+                pass
+
+        pending = tuple(_BG_TASKS)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    finally:
+        shutdown_tracker()
 
 def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     rows = [
