@@ -167,4 +167,11 @@ def request_json_data(provider: str, request: urllib.request.Request, *, timeout
     if provider not in {"economic_calendar", "forex_calendar", "gold_quote", "news_translation"}:
         raise ValueError("Unsupported external-data provider.")
     payload = request_bytes(provider, request, timeout=timeout)
-    return json.loads(payload.decode("utf-8"))
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        # Invalid JSON must not be replayed from the raw-byte dedupe cache.
+        state = DEFAULT_PROVIDER_COORDINATOR._state(provider)
+        with state.lock:
+            state.cache.pop(DEFAULT_PROVIDER_COORDINATOR._request_key(request), None)
+        raise
