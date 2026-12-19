@@ -25,7 +25,7 @@ def bg(fn, *args):
     def _done(x):
         _BG_TASKS.discard(x)
         if not x.cancelled() and x.exception():
-            _lg.error("background task failed: %s", x.exception())
+            _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -461,7 +461,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update) or not update.message or not update.message.sticker:
+    if not is_admin(update):
+        return
+    if not update.message or not update.message.sticker:
         return
     fid = update.message.sticker.file_id
     if not stickers.get("CALL"):

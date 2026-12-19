@@ -31,7 +31,7 @@ def bg(fn, *args):
     def _done(x):
         _BG_TASKS.discard(x)
         if not x.cancelled() and x.exception():
-            _lg.error("background task failed: %s", x.exception())
+            _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
 def load_env(path):
@@ -51,6 +51,8 @@ ADMIN_ID = int(os.environ["ADMIN_ID"]) if os.environ.get("ADMIN_ID", "").strip()
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
 TD_KEY = os.environ.get("TD_API_KEY", "")
+AUTO_SCANNER_ENABLED = os.environ.get("GOLD_AUTO_SCANNER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+BROADCAST_ENABLED = os.environ.get("GOLD_BROADCAST_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 STICKERS_PATH = os.path.join(PROJECT_DIR, "stickers.json")
@@ -327,8 +329,8 @@ def _run_gold_market_ai(mode, signal, report, context):
         return analyze_market_with_gemini(
             "XAU/USD", analysis_tf, signal, snapshot
         )
-    except Exception:
-        logging.exception("Gold shadow market analysis failed")
+    except Exception as exc:
+        logging.warning("Gold shadow market analysis unavailable (%s)", type(exc).__name__)
         return None
 
 
@@ -349,7 +351,12 @@ def _append_gold_ai_report(report, analysis):
 
 def main_menu(chat_id: int = 0):
     radar_on = chat_id in SUBSCRIBERS
-    radar_label = "🔔 الرادار التلقائي: شغّال ✅" if radar_on else "🔕 الرادار التلقائي: متوقف (اضغط للتفعيل)"
+    if not AUTO_SCANNER_ENABLED:
+        radar_label = "🔒 الرادار التلقائي: معطل من الإعدادات"
+    elif not BROADCAST_ENABLED:
+        radar_label = "🛡️ الرادار يعمل بصمت؛ البث معطل"
+    else:
+        radar_label = "🔔 الرادار التلقائي: شغّال ✅" if radar_on else "🔕 الرادار التلقائي: متوقف (اضغط للتفعيل)"
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("1m", callback_data="gold_1m"),
@@ -415,6 +422,12 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(chat_id=cid, text="⚠️ تعذر جلب الأخبار حالياً. حاول بعد قليل.", reply_markup=gold_reply_keyboard())
             return
         if t == "🔔 رادار Killzones":
+            if not AUTO_SCANNER_ENABLED:
+                await update.message.reply_text(
+                    "🔒 الرادار التلقائي معطل افتراضياً. فعّل GOLD_AUTO_SCANNER_ENABLED=1 محلياً بعد إكمال الاختبارات.",
+                    reply_markup=gold_reply_keyboard(),
+                )
+                return
             if cid in SUBSCRIBERS:
                 SUBSCRIBERS.remove(cid); save_subs(SUBSCRIBERS)
                 await update.message.reply_text("🔕 تم إيقاف الرادار.", reply_markup=gold_reply_keyboard())
@@ -464,6 +477,9 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 
 async def auto_scanner_loop(app):
+    if not AUTO_SCANNER_ENABLED:
+        logging.info("Gold auto scanner is disabled by configuration.")
+        return
     while True:
         await asyncio.sleep(120)
         if not SUBSCRIBERS:
@@ -499,6 +515,9 @@ async def auto_scanner_loop(app):
                 if sig_5m not in ("CALL", "PUT"):
                     continue
                 bg(record_signal, "Zaqora Gold", "XAU/USD", "5m", sig_5m, rep_5m, int(time.time()))
+                if not BROADCAST_ENABLED:
+                    logging.info("Gold signal detected; broadcast is disabled by configuration.")
+                    continue
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -508,6 +527,9 @@ async def auto_scanner_loop(app):
             logging.error("Radar loop error (%s)", type(e).__name__)
 
 async def post_init(app):
+    if not AUTO_SCANNER_ENABLED:
+        logging.info("Gold auto scanner is disabled; no background scanner task was started.")
+        return
     asyncio.create_task(auto_scanner_loop(app))
 
 def gold_reply_keyboard() -> ReplyKeyboardMarkup:
@@ -523,9 +545,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
         await update.message.reply_text('⛔ عذراً، هذا البوت خاص.')
         return
-    if update.effective_chat:
-        SUBSCRIBERS.add(update.effective_chat.id)
-        save_subs(SUBSCRIBERS)
     await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -545,6 +564,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if query.data == "toggle_radar":
+        if not AUTO_SCANNER_ENABLED:
+            await query.answer("🔒 الرادار التلقائي معطل من الإعدادات.")
+            await query.message.edit_reply_markup(reply_markup=gold_reply_keyboard())
+            return
         if cid in SUBSCRIBERS:
             SUBSCRIBERS.remove(cid); save_subs(SUBSCRIBERS)
             await query.answer("تم إيقاف الرادار التلقائي")
