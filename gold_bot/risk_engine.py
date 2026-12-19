@@ -22,6 +22,31 @@ def _engine_setting(name: str, default: str = "") -> str:
         return os.environ.get(key, default)
     return os.environ.get(key) or os.environ.get(name, default)
 
+
+def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
+    """Validate risk limits and broker costs before enabling directional signals."""
+    try:
+        limit = float(_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
+        raw = _engine_setting("RISK_COSTS_JSON", "{}") or "{}"
+        costs = json.loads(raw)
+        if not math.isfinite(limit) or limit <= 0 or not isinstance(costs, dict):
+            raise ValueError("invalid risk limit or costs object")
+        missing = []
+        for symbol in required_symbols:
+            cfg = costs.get(symbol)
+            try:
+                spread = float(cfg["spread_price"])
+                commission = float(cfg["commission_bps_round_turn"])
+                if not math.isfinite(spread) or not math.isfinite(commission) or spread < 0 or commission < 0:
+                    raise ValueError("invalid costs")
+            except (KeyError, TypeError, ValueError, OverflowError):
+                missing.append(symbol)
+        if missing:
+            return False, "missing/invalid costs for " + ", ".join(sorted(missing))
+        return True, "risk configuration valid"
+    except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
+        return False, "invalid risk limit or RISK_COSTS_JSON"
+
 from pathlib import Path
 
 BAGHDAD = dt.timezone(dt.timedelta(hours=3))
