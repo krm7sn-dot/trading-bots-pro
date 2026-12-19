@@ -70,8 +70,8 @@ def test_candle_parser_reverses_provider_order_and_rejects_bad_shape(monkeypatch
     monkeypatch.setattr(module, "_read_url", lambda *a, **k: json.dumps(payload).encode())
     rows = module.fetch_candles("XAU/USD", "5min", "not-printed")
     assert len(rows) == 4
-    assert rows[0]["datetime"] == "2026-12-19 09:55:00"
-    assert rows[-1]["datetime"] == "2026-12-19 10:10:00"
+    assert rows[0]["datetime"] == "2026-12-19T09:55:00+03:00"
+    assert rows[-1]["datetime"] == "2026-12-19T10:10:00+03:00"
 
     monkeypatch.setattr(module, "_read_url", lambda *a, **k: b'{"status":"error","message":"bad key"}')
     try:
