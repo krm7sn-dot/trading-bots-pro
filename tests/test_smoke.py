@@ -421,6 +421,13 @@ def test_two_resumed_workers_call_expiry_provider_only_once(tmp_path, monkeypatc
 
         monkeypatch.setattr(tracker, "_fetch_td_expiry_close", fetch_once)
         monkeypatch.setattr(tracker.time, "sleep", lambda seconds: actual_sleep(0.01))
+        # A losing worker polls the active lease; keep that retry wait short
+        # in this deterministic concurrency test without changing production.
+        monkeypatch.setattr(
+            tracker._tracker_shutdown_event,
+            "wait",
+            lambda timeout=None: (actual_sleep(min(timeout or 0.01, 0.01)) or False),
+        )
         expiry = 1000 + tracker.TF_SECONDS["5m"]
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
