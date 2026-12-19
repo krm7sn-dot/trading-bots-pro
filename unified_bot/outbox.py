@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import closing, contextmanager
 import sqlite3
 import time
 import uuid
@@ -29,9 +30,16 @@ def _connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _managed_connection(db_path: str | Path):
+    with closing(_connect(db_path)) as conn:
+        with conn:
+            yield conn
+
+
 def init_outbox(db_path: str | Path) -> None:
     """Create the outbox schema. Safe to call repeatedly."""
-    with _connect(db_path) as conn:
+    with _managed_connection(db_path) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS delivery_outbox (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,7 +77,7 @@ def enqueue(
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     timestamp = int(time.time()) if now is None else int(now)
     init_outbox(db_path)
-    with _connect(db_path) as conn:
+    with _managed_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """INSERT OR IGNORE INTO delivery_outbox
@@ -101,7 +109,7 @@ def claim_pending(
     owner = uuid.uuid4().hex
     init_outbox(db_path)
     claimed: list[dict[str, Any]] = []
-    with _connect(db_path) as conn:
+    with _managed_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """UPDATE delivery_outbox
@@ -145,7 +153,7 @@ def mark_delivered(
     db_path: str | Path, item_id: int, lease_owner: str, *, now: int | None = None
 ) -> bool:
     timestamp = int(time.time()) if now is None else int(now)
-    with _connect(db_path) as conn:
+    with _managed_connection(db_path) as conn:
         cursor = conn.execute(
             """UPDATE delivery_outbox
                SET state='delivered', delivered_at=?, lease_owner=NULL,
@@ -170,7 +178,7 @@ def release_for_retry(
         raise ValueError("retry_delay must be nonnegative and max_attempts positive")
     timestamp = int(time.time())
     safe_error = "".join(ch for ch in str(error_type) if ch.isalnum() or ch in "._-")[:80]
-    with _connect(db_path) as conn:
+    with _managed_connection(db_path) as conn:
         row = conn.execute(
             "SELECT attempts FROM delivery_outbox WHERE id=? AND state='inflight' AND lease_owner=?",
             (item_id, lease_owner),
