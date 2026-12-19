@@ -1,7 +1,7 @@
 from qawi_bot.signal_tracker import DB_PATH, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
-from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report
+from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini
 from qawi_bot.market_intelligence import build_market_snapshot
 from qawi_bot import news_radar as forex_news_radar
@@ -834,6 +834,9 @@ async def post_init(app) -> None:
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Forex tracker remains stopped.")
         return
+    risk_valid, risk_reason = validate_risk_config(tuple(PAIRS))
+    if not risk_valid:
+        logging.error("RISK_CONFIG_INVALID: %s; directional Forex signals will be blocked until costs are configured.", risk_reason)
     start_tracker()
 
 async def post_shutdown(app) -> None:
