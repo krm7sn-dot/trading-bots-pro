@@ -14,7 +14,7 @@ from unified_bot.config import current_engine_environment, engine_env_get
 import sqlite3
 
 _ENGINE_PREFIX = "GOLD"
-_ENGINE_ENV = current_engine_environment()
+_ENGINE_ENV = current_engine_environment("gold")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
