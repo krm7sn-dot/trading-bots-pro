@@ -150,3 +150,41 @@ def test_enqueue_in_transaction_preserves_existing_transaction(tmp_path):
         conn.commit()
 
     assert len(_rows(db)) == 1
+
+
+
+def test_dispatch_renews_claimed_batch_leases_during_slow_delivery(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "slow:1", {"text": "slow"})
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def sender(payload):
+        started.set()
+        await release.wait()
+
+    async def scenario():
+        dispatch = asyncio.create_task(
+            dispatch_pending(db, sender, lease_seconds=1)
+        )
+        await started.wait()
+        await asyncio.sleep(1.3)
+        # The original one-second lease would have expired without renewal.
+        assert claim_pending(db, lease_seconds=1) == []
+        release.set()
+        result = await dispatch
+        assert result == {"claimed": 1, "delivered": 1, "retried": 0}
+
+    asyncio.run(scenario())
+
+
+def test_expired_lease_cannot_be_revived_by_old_owner(tmp_path):
+    from unified_bot.outbox import renew_leases
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "expired:1", {"text": "old"}, now=10)
+    claimed = claim_pending(db, now=10, lease_seconds=5)[0]
+    assert renew_leases(
+        db, [claimed["id"]], claimed["lease_owner"],
+        lease_seconds=30, now=15,
+    ) == 0
