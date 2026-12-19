@@ -188,3 +188,63 @@ def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, mon
     for connection in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             connection.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_signal_event_ledger_is_append_only_and_captures_evaluation(
+    tracker_path, tmp_path, monkeypatch
+):
+    module_name = f"append_only_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    database = tmp_path / tracker_path.parent.name / "events.sqlite3"
+    monkeypatch.setattr(module, "DB_PATH", database)
+    module.init_db()
+
+    with sqlite3.connect(str(database)) as connection:
+        cursor = connection.execute(
+            """INSERT INTO signals(
+                ts, bot, symbol, tf, direction, entry_price,
+                exit_price, result, reason, decision_ts
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (100, "test-bot", "EUR/USD", "1min", "CALL", 1.1,
+             None, "PENDING", "unit test", 95),
+        )
+        signal_id = cursor.lastrowid
+        connection.execute(
+            "UPDATE signals SET exit_price=?, result=? WHERE id=?",
+            (1.101, "WIN", signal_id),
+        )
+        events = connection.execute(
+            "SELECT event_type, signal_id FROM signal_events "
+            "WHERE signal_id=? ORDER BY event_id",
+            (signal_id,),
+        ).fetchall()
+        assert events == [
+            ("SIGNAL_RECORDED", signal_id),
+            ("SIGNAL_EVALUATED", signal_id),
+        ]
+
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE signal_events SET reason='tampered' WHERE signal_id=?",
+                (signal_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "DELETE FROM signal_events WHERE signal_id=?",
+                (signal_id,),
+            )
+
+    with sqlite3.connect(str(database)) as connection:
+        preserved = connection.execute(
+            "SELECT event_type, result FROM signal_events "
+            "WHERE signal_id=? ORDER BY event_id",
+            (signal_id,),
+        ).fetchall()
+    assert preserved == [
+        ("SIGNAL_RECORDED", "PENDING"),
+        ("SIGNAL_EVALUATED", "WIN"),
+    ]
