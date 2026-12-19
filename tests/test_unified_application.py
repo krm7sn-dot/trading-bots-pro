@@ -340,3 +340,74 @@ print("single_application_built_without_polling=True")
         check=True,
     )
     assert "single_application_built_without_polling=True" in result.stdout
+
+
+def test_gold_shutdown_cancels_scanner_and_waits_for_background_tasks(monkeypatch):
+    from gold_bot import gold_bot as gold
+
+    monkeypatch.setattr(gold, "AUTO_SCANNER_ENABLED", True)
+    monkeypatch.setattr(gold, "_AUTO_SCANNER_TASK", None)
+    monkeypatch.setattr(gold, "_BG_TASKS", set())
+    lifecycle = []
+    monkeypatch.setattr(gold, "start_tracker", lambda: lifecycle.append("start"))
+    monkeypatch.setattr(gold, "shutdown_tracker", lambda: lifecycle.append("stop"))
+
+    async def exercise():
+        scanner_started = asyncio.Event()
+        scanner_cancelled = asyncio.Event()
+        background_finished = asyncio.Event()
+
+        async def fake_scanner(app):
+            scanner_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                scanner_cancelled.set()
+                raise
+
+        async def fake_background():
+            await asyncio.sleep(0)
+            background_finished.set()
+
+        monkeypatch.setattr(gold, "auto_scanner_loop", fake_scanner)
+        await gold.post_init(object())
+        await scanner_started.wait()
+        first_task = gold._AUTO_SCANNER_TASK
+
+        # Repeated initialization must not create a second scanner.
+        await gold.post_init(object())
+        assert gold._AUTO_SCANNER_TASK is first_task
+
+        background_task = asyncio.create_task(fake_background())
+        gold._BG_TASKS.add(background_task)
+        await gold.post_shutdown(object())
+
+        assert first_task.done() and first_task.cancelled()
+        assert scanner_cancelled.is_set()
+        assert background_finished.is_set()
+        assert lifecycle == ["start", "start", "stop"]
+
+    asyncio.run(exercise())
+
+
+def test_forex_shutdown_waits_for_background_tasks_before_tracker_close(monkeypatch):
+    from qawi_bot import signal_bot as forex
+
+    monkeypatch.setattr(forex, "_BG_TASKS", set())
+    lifecycle = []
+    monkeypatch.setattr(forex, "shutdown_tracker", lambda: lifecycle.append("stop"))
+
+    async def exercise():
+        finished = asyncio.Event()
+
+        async def fake_background():
+            await asyncio.sleep(0)
+            finished.set()
+
+        task = asyncio.create_task(fake_background())
+        forex._BG_TASKS.add(task)
+        await forex.post_shutdown(object())
+        assert finished.is_set()
+        assert lifecycle == ["stop"]
+
+    asyncio.run(exercise())
