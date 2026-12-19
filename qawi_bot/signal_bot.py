@@ -816,7 +816,20 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lines.append(format_daily_risk_report(daily_risk, "Zaqora FX"))
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
+
+def _unified_dry_run_enabled() -> bool:
+    value = os.environ.get("UNIFIED_DRY_RUN", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("UNIFIED_DRY_RUN must be an explicit boolean value.")
+
+
 async def post_init(app) -> None:
+    if _unified_dry_run_enabled():
+        logging.info("UNIFIED_DRY_RUN enabled; Forex tracker remains stopped.")
+        return
     start_tracker()
 
 async def post_shutdown(app) -> None:
@@ -829,6 +842,9 @@ async def post_shutdown(app) -> None:
 
 
 def main() -> None:
+    if _unified_dry_run_enabled():
+        print("UNIFIED_DRY_RUN enabled: Forex polling and workers were not started.")
+        return
     if not TOKEN:
         raise SystemExit("QAWI_BOT_TOKEN is missing. Set the dedicated QAWI_BOT_TOKEN in qawi_bot/.env.")
     if not ADMIN_ID:
