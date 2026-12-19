@@ -11,12 +11,14 @@ async def cancel_and_wait(
     *,
     engine: str,
     timeout: float = 15.0,
+    cancel: Iterable[asyncio.Task] | None = None,
 ) -> None:
-    """Cancel tasks and wait at most timeout seconds, logging real failures."""
+    """Wait at most timeout seconds; cancel only explicitly designated tasks."""
     selected = tuple(task for task in tasks if task is not None)
     if not selected:
         return
-    for task in selected:
+    to_cancel = tuple(task for task in (cancel if cancel is not None else selected) if task is not None)
+    for task in to_cancel:
         if not task.done():
             task.cancel()
     done, pending = await asyncio.wait(selected, timeout=timeout)
