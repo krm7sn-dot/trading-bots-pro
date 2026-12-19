@@ -26,7 +26,16 @@ class SafetyGate:
 
     @classmethod
     def dry_run_enabled(cls, environ=None) -> bool:
-        env = (cls._default_environment if cls._default_environment is not None else os.environ) if environ is None else environ
+        if environ is None:
+            # Explicit process values remain authoritative; otherwise use the
+            # immutable unified .env snapshot loaded by the application.
+            env = (
+                os.environ
+                if cls.ENV_NAME in os.environ or cls._default_environment is None
+                else cls._default_environment
+            )
+        else:
+            env = environ
         raw = str(env.get(cls.ENV_NAME, "1")).strip().lower()
         if raw in cls.TRUE_VALUES:
             return True
