@@ -34,7 +34,9 @@ class UnifiedConfig:
 
 def parse_bool(value: str | None, *, name: str, default: bool = True) -> bool:
     """Parse an explicit environment boolean; reject ambiguous values."""
-    normalized = (str(value).strip().lower() if value is not None else ("1" if default else "0"))
+    normalized = str(value).strip().lower() if value is not None else ("1" if default else "0")
+    if not normalized:
+        raise ValueError(f"{name} must not be empty.")
     if normalized in {"1", "true", "yes", "on"}:
         return True
     if normalized in {"", "0", "false", "no", "off"}:
