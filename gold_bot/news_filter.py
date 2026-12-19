@@ -444,9 +444,9 @@ def _tr_en_to_ar(text: str) -> str:
         u = "https://" + "api" + "." + "mymemory" + "." + "translated" + "." + "net/get?q=" + q + "&langpair=en|ar"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
         data = request_json_data("news_translation", req, timeout=8)
-            tr = data.get("responseData", {}).get("translatedText", "")
-            if tr and tr.lower() != text.lower():
-                return tr
+        tr = data.get("responseData", {}).get("translatedText", "")
+        if tr and tr.lower() != text.lower():
+            return tr
     except Exception as e:
         print("TR_ERR:", e)
     return text
@@ -538,10 +538,10 @@ def _get_live_xau_price() -> str:
         u = "https://" + "query1" + "." + "finance" + "." + "yahoo" + "." + "com/v8/finance/chart/GC=F?interval=1m&range=1d"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
         data = request_json_data("gold_quote", req, timeout=5)
-            meta = data["chart"]["result"][0]["meta"]
-            price = meta.get("regularMarketPrice")
-            if price:
-                return f"{float(price):.2f}$"
+        meta = data["chart"]["result"][0]["meta"]
+        price = meta.get("regularMarketPrice")
+        if price:
+            return f"{float(price):.2f}$"
     except Exception:
         pass
     return ""
