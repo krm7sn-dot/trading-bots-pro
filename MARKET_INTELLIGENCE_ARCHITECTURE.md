@@ -44,9 +44,21 @@ Both Gold and Forex market snapshots now attach bounded, deterministic notes fro
 
 RSS headlines remain source-labelled and timestamp-checked before entering the AI snapshot. Economic-calendar events are filtered to the currencies relevant to the instrument and bounded to the surrounding event window. Headline text is untrusted input; a headline alone cannot establish causality or a market direction. When feed freshness or candle freshness cannot be established, the AI layer must be skipped or clearly report limited evidence.
 
-## Next validation work
 
-- Add feed-level source URLs and robust cross-feed canonical deduplication without widening stale-news acceptance.
-- Verify the Gold and Forex Telegram reports display the source, publication age, event time in Asia/Baghdad, and methodology limitations.
-- Add offline outcome-scoring for AI assessments against completed signals, with no automatic changes to strategy thresholds.
-- Keep all live provider calls mocked in tests and leave AI shadow opt-in disabled by default.
+## Five deterministic methodology lenses (expanded)
+
+- **Price action:** closed-candle rejection, breakout and follow-through context.
+- **ICT / SMC:** confirmed swing structure, candidate BOS/CHOCH, liquidity sweeps and three-candle FVG context. Candidate labels are not entry signals.
+- **Wyckoff:** bounded range location and possible Spring/Upthrust; volume confirmation is withheld unless every examined bar explicitly declares a real-volume source.
+- **Trend and momentum:** EMA alignment and bounded RSI context from closed candles.
+- **Volume Profile:** POC and approximate 70% value area only when all included bars carry explicitly identified real volume. Synthetic or unlabelled volume is rejected.
+
+All five lenses are descriptive-only and are displayed in Arabic for Gold and non-OTC Forex reports. They do not vote, change CALL/PUT/WAIT, modify the existing Gold 2.4 / Forex 2.2 thresholds, or bypass H4/D1 and risk gates.
+
+## News provenance and time handling
+
+RSS records retain publisher domain, article URL when supplied, publication/fetch timestamps, and a bounded topic label (including geopolitics, central banks, inflation, employment, commodities and FX). Cross-feed duplicates are collapsed by canonical URL or normalized title. AI snapshots label this as headline-only evidence: article bodies are not fetched, headline sentiment is not treated as fact, and a headline alone cannot establish causality. Economic events include Baghdad-local timestamps. Expired or future-inconsistent headlines remain excluded.
+
+## Safety and rollout
+
+Gemini remains disabled unless the existing AI shadow setting is explicitly enabled. Deterministic school context and cached news/calendar metadata can still be included in Arabic signal reports without a Gemini request. All network/provider access remains outside the deterministic methodology module; offline tests use fixtures. No signal thresholds, weights, sizing, stops, targets, or risk decisions are modified.
