@@ -70,6 +70,7 @@ class GoldUltraEngine:
                 raise ValueError(f"حجم غير صالح في الشمعة {index}")
 
             values["volume"] = volume
+            values["volume_source"] = str(candle.get("volume_source") or "").strip().lower()
             rows.append(values)
 
         arrays = {
@@ -78,12 +79,11 @@ class GoldUltraEngine:
         }
         arrays["dt"] = [str(c.get("datetime", "")) for c in candles]
 
-        has_real_vol = bool(len(arrays["volume"]) > 0 and np.all(arrays["volume"] > 0))
-        if not has_real_vol:
-            eps = max(float(np.mean(arrays["close"])) * 1e-6, 1e-7)
-            arrays["volume"] = np.maximum(
-                arrays["high"] - arrays["low"], eps
-            ) * 10000.0
+        real_volume_sources = {"real", "provider_real", "exchange_real", "tick_real"}
+        has_real_vol = bool(rows) and all(
+            row["volume"] > 0 and row["volume_source"] in real_volume_sources
+            for row in rows
+        )
 
         return arrays, has_real_vol
 
@@ -222,6 +222,9 @@ class GoldUltraEngine:
         return {"zone": zone, "sweep": sweep, "structure": structure, "fvg": fvg, "ob": ob}
 
     def analyze_volume_profile_full(self):
+        if not self.has_real_vol:
+            return {"poc": None, "buy_pct": 50.0}
+
         c, h, l, v = self.ltf['close'][-61:-1], self.ltf['high'][-61:-1], self.ltf['low'][-61:-1], self.ltf['volume'][-61:-1]
         p_min, p_max = np.min(l), np.max(h)
         if p_max == p_min:
@@ -229,9 +232,6 @@ class GoldUltraEngine:
         hist, edges = np.histogram(c, bins=24, range=(p_min, p_max), weights=v)
         poc_idx = int(np.argmax(hist))
         poc = (edges[poc_idx] + edges[poc_idx + 1]) / 2.0
-
-        if not self.has_real_vol:
-            return {"poc": round(poc, 5), "buy_pct": 50.0}
 
         rng10 = np.maximum(self.ltf['high'][-11:-1] - self.ltf['low'][-11:-1], 1e-7)
         buy_r = (self.ltf['close'][-11:-1] - self.ltf['low'][-11:-1]) / rng10

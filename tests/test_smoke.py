@@ -153,7 +153,13 @@ def test_engines_validate_candles_and_preserve_ltf_volume():
         engine_class = getattr(engine_module, class_name)
         evaluate = lambda instance: getattr(instance, method_name)()
 
-        engine = engine_class(candles, no_volume, no_volume)
+        # Positive but unlabelled volume must not be treated as real volume.
+        unlabelled = engine_class(candles, candles, candles)
+        assert unlabelled.has_real_vol is False
+        assert unlabelled.analyze_volume_profile_full()["poc"] is None
+
+        real_candles = [dict(c, volume_source="real") for c in candles]
+        engine = engine_class(real_candles, no_volume, no_volume)
         assert engine.has_real_vol is True
 
         short = engine_class(candles[:20], candles)
@@ -910,10 +916,9 @@ def test_engines_reject_mixed_volume_for_directional_scoring(monkeypatch):
 
         engine = engine_class(mixed, candles)
         assert engine.has_real_vol is False
-        assert all(engine.ltf["volume"] > 0)
 
         profile = engine.analyze_volume_profile_full()
-        assert profile["poc"] > 0
+        assert profile["poc"] is None
         assert profile["buy_pct"] == 50.0
 
         curr = float(engine.ltf["close"][-2])
