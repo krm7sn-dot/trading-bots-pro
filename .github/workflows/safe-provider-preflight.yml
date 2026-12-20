@@ -1,0 +1,138 @@
+name: Safe live provider preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: Twelve Data forex symbol
+        required: true
+        default: EUR/USD
+        type: string
+      interval:
+        description: Candle interval
+        required: true
+        default: 1min
+        type: choice
+        options:
+          - 1min
+          - 5min
+          - 15min
+
+permissions: {}
+
+jobs:
+  provider-preflight:
+    name: Read-only Twelve Data and Telegram identity checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    env:
+      UNIFIED_DRY_RUN: "1"
+      TD_API_KEY: ${{ secrets.TD_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.ZAQORA_BOT_TOKEN }}
+      PREFLIGHT_SYMBOL: ${{ inputs.symbol }}
+      PREFLIGHT_INTERVAL: ${{ inputs.interval }}
+    steps:
+      - name: Check required credentials without displaying secrets
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+
+          missing = [
+              key for key in ("TD_API_KEY", "TELEGRAM_BOT_TOKEN")
+              if not os.environ.get(key, "").strip()
+          ]
+          if os.environ.get("UNIFIED_DRY_RUN") != "1":
+              print("FAIL: UNIFIED_DRY_RUN must remain enabled.")
+              sys.exit(1)
+          if missing:
+              print("FAIL: missing GitHub secrets: " + ", ".join(missing))
+              sys.exit(1)
+          print("PASS: required credentials are present; values were not displayed.")
+          print("PASS: UNIFIED_DRY_RUN=1.")
+          PY
+
+      - name: Read-only Twelve Data candle request
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
+
+          params = urllib.parse.urlencode({
+              "symbol": os.environ["PREFLIGHT_SYMBOL"],
+              "interval": os.environ["PREFLIGHT_INTERVAL"],
+              "outputsize": 3,
+              "apikey": os.environ["TD_API_KEY"],
+              "timezone": "UTC",
+          })
+          request = urllib.request.Request(
+              "https://api.twelvedata.com/time_series?" + params,
+              headers={"User-Agent": "Zaqora-safe-preflight/1.0"},
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  payload = json.loads(response.read(2_000_000))
+          except Exception as exc:
+              print("FAIL: Twelve Data request failed (" + type(exc).__name__ + ").")
+              sys.exit(1)
+
+          values = payload.get("values") if isinstance(payload, dict) else None
+          if not isinstance(values, list) or not values:
+              code = payload.get("code", "unknown") if isinstance(payload, dict) else "invalid"
+              print("FAIL: Twelve Data returned no candle data (provider code: " + str(code) + ").")
+              sys.exit(1)
+
+          candle = values[0]
+          required = ("datetime", "open", "high", "low", "close")
+          if not isinstance(candle, dict) or any(k not in candle for k in required):
+              print("FAIL: candle payload is missing required OHLC fields.")
+              sys.exit(1)
+          try:
+              prices = [float(candle[k]) for k in ("open", "high", "low", "close")]
+              if any(p <= 0 for p in prices):
+                  raise ValueError("non-positive price")
+          except (TypeError, ValueError):
+              print("FAIL: candle OHLC values are not valid positive numbers.")
+              sys.exit(1)
+
+          print("PASS: Twelve Data returned valid OHLC candle data.")
+          print("Symbol: " + os.environ["PREFLIGHT_SYMBOL"])
+          print("Interval: " + os.environ["PREFLIGHT_INTERVAL"])
+          print("Returned candles: " + str(len(values)))
+          print("Latest provider candle timestamp: " + str(candle["datetime"]))
+          print("Note: timestamp is reported, not assumed fresh; market may be closed.")
+          PY
+
+      - name: Verify Telegram bot identity with getMe only
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          url = "https://api.telegram.org/bot" + token + "/getMe"
+          request = urllib.request.Request(
+              url, headers={"User-Agent": "Zaqora-safe-preflight/1.0"}
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  payload = json.loads(response.read(1_000_000))
+          except Exception as exc:
+              print("FAIL: Telegram getMe failed (" + type(exc).__name__ + ").")
+              sys.exit(1)
+
+          result = payload.get("result") if isinstance(payload, dict) else None
+          if not payload.get("ok") or not isinstance(result, dict) or result.get("is_bot") is not True:
+              print("FAIL: Telegram did not confirm a valid bot identity.")
+              sys.exit(1)
+
+          print("PASS: Telegram getMe authenticated the bot token.")
+          print("No polling was started and no Telegram messages were sent.")
+          PY
