@@ -195,7 +195,10 @@ def is_pair_in_news_danger(pair: str, window_mins: int = 20) -> bool:
 def build_forex_news_summary() -> str:
     now = time.time()
     tz = datetime.timezone(datetime.timedelta(hours=3))
-    rows = [e for e in fetch_forex_calendar()
+    events = fetch_forex_calendar()
+    if not _MEM.get("available"):
+        return "⚠️ التقويم الاقتصادي غير متاح حالياً؛ لا يمكن تأكيد خلو الساعات الـ12 القادمة من الأخبار عالية التأثير."
+    rows = [e for e in events
             if e["impact"] == "High" and -3600 <= e["ts"] - now <= 12 * 3600]
     if not rows:
         return "✅ لا توجد أخبار عالية التأثير خلال الـ 12 ساعة القادمة."
