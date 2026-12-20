@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import closing, contextmanager
 import sqlite3
 import time
@@ -25,6 +26,9 @@ def _connect(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30)
+    if os.name == "posix":
+        # The outbox can contain private Telegram chat IDs and message payloads.
+        os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
     return conn
