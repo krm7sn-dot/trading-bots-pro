@@ -49,6 +49,77 @@ def test_gold_analysis_rejects_stale_ltf_before_engine_or_signal(monkeypatch):
     assert "Stale market data" in report
 
 
+@pytest.mark.parametrize("h4_count", [0, 10, 19])
+def test_gold_scalping_rejects_missing_or_insufficient_h4(monkeypatch, h4_count):
+    gold = importlib.import_module("gold_bot.gold_bot")
+    monkeypatch.setattr(gold, "_CACHE", {})
+    ltf = make_candles(70, 300, 300)
+    h4 = make_candles(h4_count, 4 * 3600, 4 * 3600) if h4_count else []
+    monkeypatch.setattr(gold, "fetch_gold_candles", lambda *_args, **_kwargs: ltf)
+    monkeypatch.setattr(gold, "get_htf_gold", lambda *_args, **_kwargs: h4)
+    monkeypatch.setattr(
+        gold, "MegaMarketAnalyzer",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("Gold scalp engine must not run without sufficient H4")),
+    )
+
+    direction, report = gold.analyze_gold("scalp")
+
+    assert direction == "WAIT"
+    assert "H4" in report
+
+
+def test_gold_scalping_rejects_opposing_h4_bias(monkeypatch):
+    gold = importlib.import_module("gold_bot.gold_bot")
+    monkeypatch.setattr(gold, "_CACHE", {})
+    ltf = make_candles(70, 300, 300)
+    h4 = make_candles(60, 4 * 3600, 4 * 3600)
+    monkeypatch.setattr(gold, "fetch_gold_candles", lambda *_args, **_kwargs: ltf)
+    monkeypatch.setattr(gold, "get_htf_gold", lambda *_args, **_kwargs: h4)
+
+    class FakeAnalyzer:
+        def __init__(self, candles_ltf, candles_h4):
+            assert candles_h4 is h4
+
+        def analyze_h4_trend(self):
+            return "BEARISH", "H4 bearish"
+
+        def generate_scalping_signal(self):
+            return {"signal": "CALL", "confidence": 80, "reasons": ["test scalp"]}
+
+    monkeypatch.setattr(gold, "MegaMarketAnalyzer", FakeAnalyzer)
+    direction, report = gold.analyze_gold("scalp")
+
+    assert direction == "WAIT"
+    assert "H4" in report
+    assert "معاكس" in report
+
+
+def test_gold_scalping_allows_h4_aligned_signal(monkeypatch):
+    gold = importlib.import_module("gold_bot.gold_bot")
+    monkeypatch.setattr(gold, "_CACHE", {})
+    ltf = make_candles(70, 300, 300)
+    h4 = make_candles(60, 4 * 3600, 4 * 3600)
+    monkeypatch.setattr(gold, "fetch_gold_candles", lambda *_args, **_kwargs: ltf)
+    monkeypatch.setattr(gold, "get_htf_gold", lambda *_args, **_kwargs: h4)
+
+    class FakeAnalyzer:
+        def __init__(self, candles_ltf, candles_h4):
+            assert candles_h4 is h4
+
+        def analyze_h4_trend(self):
+            return "BULLISH", "H4 bullish"
+
+        def generate_scalping_signal(self):
+            return {"signal": "CALL", "confidence": 80, "reasons": ["test scalp"]}
+
+    monkeypatch.setattr(gold, "MegaMarketAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(gold, "_apply_gold_risk", lambda direction, report: (direction, report))
+    direction, report = gold.analyze_gold("scalp")
+
+    assert direction == "CALL"
+    assert "تأكيد H4" in report
+
+
 def test_qawi_analysis_rejects_stale_ltf_before_h4_or_signal(monkeypatch):
     qawi = importlib.import_module("qawi_bot.signal_bot")
     monkeypatch.setattr(qawi, "_CACHE", {})
