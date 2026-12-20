@@ -91,7 +91,12 @@ def test_both_entrypoints_use_package_qualified_duplicate_modules():
 def test_sys_path_mutation_is_limited_to_test_setup():
     mutations = []
     for path in sorted(ROOT.rglob("*.py")):
-        if any(part in {".git", ".venv", "venv"} for part in path.parts):
+        if any(
+            part == ".git"
+            or part.startswith(".venv")
+            or part.startswith("venv")
+            for part in path.parts
+        ):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
