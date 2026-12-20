@@ -247,7 +247,7 @@ def test_refresh_token_failure_does_not_expose_secret_values():
 def test_rotated_tokens_are_atomically_persisted_without_touching_other_env_values(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "CTRADER_ACCESS_TOKEN=old-a\\nCTRADER_REFRESH_TOKEN=old-r\\nKEEP=value\\n",
+        "CTRADER_ACCESS_TOKEN=old-a\nCTRADER_REFRESH_TOKEN=old-r\nKEEP=value\n",
         encoding="utf-8",
     )
     assert persist_rotated_tokens(env_file, "new-a", "new-r")
