@@ -19,6 +19,16 @@ from typing import Any
 from unified_bot.safety import SafetyGate
 
 
+_TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
+def _counts_toward_provider_circuit(exc: BaseException) -> bool:
+    """Count network failures and transient HTTP statuses, not client errors."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in _TRANSIENT_HTTP_STATUS
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, OSError))
+
+
 class CircuitOpenError(RuntimeError):
     """Raised while a provider circuit is cooling down."""
 
@@ -107,7 +117,7 @@ class ProviderCoordinator:
             # Always release coalesced waiters, including on process-level
             # interrupts, but only transport failures should trip the circuit.
             with state.lock:
-                if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
+                if _counts_toward_provider_circuit(exc):
                     state.failures += 1
                     if state.failures >= self.failure_threshold:
                         state.opened_until = self.clock() + self.cooldown
