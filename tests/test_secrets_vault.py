@@ -44,3 +44,14 @@ def test_password_prompt_matches_encryption_minimum(monkeypatch):
 
  monkeypatch.setattr(secrets_vault.getpass, "getpass", lambda prompt: "x" * 20)
  assert secrets_vault._password() == "x" * 20
+
+
+def test_docker_build_context_excludes_all_dotenv_variants():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    patterns = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert ".env" in patterns
+    assert "**/.env" in patterns
+    assert ".env.*" in patterns
+    assert "**/.env.*" in patterns
