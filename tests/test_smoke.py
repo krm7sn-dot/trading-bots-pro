@@ -753,7 +753,16 @@ def test_analyzers_distinguish_real_and_estimated_volume():
                 "low": close - 1.0,
                 "close": close + 0.8,
                 "volume": 100.0,
+                "volume_source": "real",
             })
+
+        unlabelled = analyzer.MegaMarketAnalyzer(
+            [{k: v for k, v in candle.items() if k != "volume_source"} for candle in candles],
+            candles,
+        )
+        unlabelled_result = unlabelled.analyze_volume_profile_and_delta(20, 12)
+        assert unlabelled_result["volume_source"] == "ESTIMATED_OR_INCOMPLETE"
+        assert unlabelled_result["delta_bias"] == "NEUTRAL"
 
         real = analyzer.MegaMarketAnalyzer(candles, candles)
         result = real.analyze_volume_profile_and_delta(20, 12)
@@ -794,6 +803,7 @@ def test_scalping_volume_spike_requires_complete_real_volume():
                 "low": close - 0.9,
                 "close": close,
                 "volume": 200.0 if i == 19 else 100.0,
+                "volume_source": "real",
             })
 
         real = analyzer.MegaMarketAnalyzer(candles, candles)
