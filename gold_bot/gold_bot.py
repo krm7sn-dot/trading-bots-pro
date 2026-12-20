@@ -261,9 +261,33 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
 
     htf_candles = []
     if mode == "scalp":
-        htf_candles = candles
-        res = MegaMarketAnalyzer(candles, candles).generate_scalping_signal()
+        # Gold scalping still requires an independently fetched, fresh H4
+        # confirmation; never substitute the execution timeframe for H4.
+        htf_candles = get_htf_gold("4h", now)
+        if not isinstance(htf_candles, list) or len(htf_candles) < 20:
+            return "WAIT", "بيانات H4 غير متاحة أو غير كافية (يلزم 20 شمعة على الأقل)؛ تم إيقاف سكالبينغ الذهب."
+        fresh, freshness_reason = check_candle_freshness(htf_candles, "4h")
+        if not fresh:
+            return "WAIT", "⛔ Zaqora Gold: " + freshness_reason
+
+        analyzer = MegaMarketAnalyzer(candles, htf_candles)
+        h4_bias, h4_reason = analyzer.analyze_h4_trend()
+        res = analyzer.generate_scalping_signal()
         sig, conf, reasons_list = res["signal"], res["confidence"], res["reasons"]
+        h4_aligned = (
+            (sig == "CALL" and h4_bias.startswith("BULLISH"))
+            or (sig == "PUT" and h4_bias.startswith("BEARISH"))
+        )
+        if sig in ("CALL", "PUT") and not h4_aligned:
+            sig, conf = "WAIT", 0
+            reasons_list = reasons_list[:]
+            reasons_list.extend([
+                "⛔ تم إلغاء سكالبينغ الذهب: اتجاه H4 غير مؤكد أو معاكس.",
+                h4_reason,
+            ])
+        elif sig in ("CALL", "PUT"):
+            reasons_list = reasons_list[:]
+            reasons_list.append(f"تأكيد H4: {h4_reason}")
     else:
         htf_candles = get_htf_gold(htf_ref, now)
         if not htf_candles:
