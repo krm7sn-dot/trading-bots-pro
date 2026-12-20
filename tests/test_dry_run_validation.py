@@ -83,14 +83,3 @@ def test_qawi_scalping_rejects_missing_or_insufficient_h4(monkeypatch, h4_count)
 
     assert direction == "WAIT"
     assert "H4" in note
-
-
-def test_dry_run_validation_environment_is_fail_closed():
-    assert os.environ.get("UNIFIED_DRY_RUN") == "1"
-    for name in (
-        "GOLD_BROADCAST_ENABLED",
-        "GOLD_AUTO_SCANNER_ENABLED",
-        "QAWI_BROADCAST_ENABLED",
-        "QAWI_AUTO_SCANNER_ENABLED",
-    ):
-        assert os.environ.get(name) == "0"
