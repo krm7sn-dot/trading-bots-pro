@@ -1615,3 +1615,81 @@ def test_runtime_user_data_is_excluded_from_git_and_docker_images():
     for path in runtime_paths:
         assert path in gitignore
         assert path in dockerignore
+
+
+def test_expired_evaluation_owner_cannot_commit_before_reclaim(tmp_path, monkeypatch):
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_expired_claim_test", ROOT / bot / "signal_tracker.py"
+        )
+        monkeypatch.setattr(tracker, "DB_PATH", tmp_path / f"{bot}-expired.sqlite3")
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (1000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cursor.lastrowid
+
+        clock = [5000]
+        monkeypatch.setattr(tracker.time, "time", lambda: clock[0])
+        owner, _, done = tracker._claim_evaluation(row_id)
+        assert owner and not done
+
+        # The lease has expired, but no replacement worker has claimed it yet.
+        clock[0] += tracker._EVALUATION_LEASE_SECONDS
+        assert not tracker._complete_evaluation(row_id, owner, 101.0, "WIN")
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT exit_price, result FROM signals WHERE id=?", (row_id,)
+            ).fetchone()
+        assert row == (None, "PENDING")
+
+        new_owner, _, done = tracker._claim_evaluation(row_id)
+        assert new_owner and new_owner != owner and not done
+        assert tracker._complete_evaluation(row_id, new_owner, 101.0, "WIN")
+
+
+def test_evaluation_completion_checks_expiry_after_database_lock(tmp_path, monkeypatch):
+    import sqlite3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    for bot in ("gold_bot", "qawi_bot"):
+        tracker = load(
+            f"{bot}_expired_lock_claim_test", ROOT / bot / "signal_tracker.py"
+        )
+        database = tmp_path / f"{bot}-expired-lock.sqlite3"
+        monkeypatch.setattr(tracker, "DB_PATH", database)
+        tracker.init_db()
+        with tracker._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO signals(ts,bot,symbol,tf,direction,entry_price,result) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (1000, bot, "TEST", "5m", "CALL", 100.0, "PENDING"),
+            )
+            row_id = cursor.lastrowid
+
+        clock = {"now": 5000}
+        monkeypatch.setattr(tracker.time, "time", lambda: clock["now"])
+        owner, _, done = tracker._claim_evaluation(row_id)
+        assert owner and not done
+
+        lock = sqlite3.connect(database, timeout=30)
+        lock.execute("BEGIN IMMEDIATE")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                tracker._complete_evaluation, row_id, owner, 101.0, "WIN"
+            )
+            threading.Event().wait(0.1)
+            clock["now"] += tracker._EVALUATION_LEASE_SECONDS
+            lock.rollback()
+            lock.close()
+            assert future.result(timeout=5) is False
+
+        with tracker._connect() as conn:
+            row = conn.execute(
+                "SELECT exit_price, result FROM signals WHERE id=?", (row_id,)
+            ).fetchone()
+        assert row == (None, "PENDING")

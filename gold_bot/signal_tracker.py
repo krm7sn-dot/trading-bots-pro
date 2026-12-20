@@ -219,8 +219,14 @@ def _complete_evaluation(row_id: int, token: str, exit_price: float, result: str
     """Commit only when this worker still owns the evaluation lease."""
     with _connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        claim = conn.execute("SELECT owner FROM signal_evaluation_claims WHERE signal_id=?", (row_id,)).fetchone()
-        if not claim or claim[0] != token:
+        # Read wall time only after acquiring the write lock; a busy wait must
+        # not let an expired worker commit using a stale pre-lock timestamp.
+        now = int(time.time())
+        claim = conn.execute(
+            "SELECT owner, lease_until FROM signal_evaluation_claims WHERE signal_id=?",
+            (row_id,),
+        ).fetchone()
+        if not claim or claim[0] != token or int(claim[1]) <= now:
             return False
         cursor = conn.execute("UPDATE signals SET exit_price=?, result=? WHERE id=? AND result='PENDING'",
                               (exit_price if exit_price > 0 else None, result, row_id))
