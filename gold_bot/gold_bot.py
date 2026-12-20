@@ -6,6 +6,7 @@ from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
+from unified_bot.atomic_json import atomic_write_json
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import (
     persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
@@ -72,24 +73,10 @@ def _ensure_runtime_directory() -> None:
 STICKERS = {}
 
 def _atomic_write_json(path: str, data) -> None:
-    """Write private JSON through a unique same-directory temporary file."""
+    """Write private JSON atomically with per-destination writer serialization."""
     _ensure_runtime_directory()
-    parent = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-        if os.name == "posix":
-            os.chmod(path, 0o600)
-    finally:
-        try:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-        except OSError:
-            logging.warning("Could not remove temporary JSON file %s", tmp)
+    atomic_write_json(path, data)
+
 if os.path.exists(STICKERS_PATH):
     try:
         with open(STICKERS_PATH, "r", encoding="utf-8") as f:

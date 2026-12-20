@@ -4,6 +4,7 @@ from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
+from unified_bot.atomic_json import atomic_write_json
 from unified_bot.health import build_health_snapshot, format_health_report
 from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
@@ -84,25 +85,9 @@ def load_stickers() -> dict:
     return {"CALL": "", "PUT": "", "WAIT": ""}
 
 def _atomic_write_json(path: Path, data) -> None:
-    """Write private JSON through a unique same-directory temporary file."""
+    """Write private JSON atomically with per-destination writer serialization."""
     _ensure_runtime_directory()
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    temporary_path = Path(temporary_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
-        if os.name == "posix":
-            os.chmod(path, 0o600)
-    finally:
-        try:
-            temporary_path.unlink(missing_ok=True)
-        except OSError:
-            logging.warning("Could not remove temporary JSON file %s", temporary_path)
+    atomic_write_json(path, data)
 
 def save_stickers(data: dict) -> None:
     _atomic_write_json(STICKERS_FILE, data)
