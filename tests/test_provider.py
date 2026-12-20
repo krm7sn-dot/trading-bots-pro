@@ -449,16 +449,26 @@ def test_provider_cache_ttl_is_checked_after_state_lock_wait(monkeypatch):
     request = _request("https://provider.invalid/ttl-lock")
     assert coordinator.request_bytes("market_news", request, timeout=1) == b"fresh"
     state = coordinator._state("market_news")
+    key_ready = threading.Event()
+    original_key = coordinator._request_key
 
+    def signal_key_ready(item):
+        key = original_key(item)
+        key_ready.set()
+        return key
+
+    monkeypatch.setattr(coordinator, "_request_key", signal_key_ready)
     state.lock.acquire()
+    released = False
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(coordinator.request_bytes, "market_news", request, timeout=1)
-            threading.Event().wait(0.1)
+            assert key_ready.wait(timeout=5)
             now[0] = 6.0
             state.lock.release()
+            released = True
             assert future.result(timeout=5) == b"fresh"
     finally:
-        if state.lock._is_owned():
+        if not released:
             state.lock.release()
     assert len(calls) == 2
