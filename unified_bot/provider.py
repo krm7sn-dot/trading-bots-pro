@@ -38,6 +38,10 @@ class CircuitOpenError(RuntimeError):
     """Raised while a provider circuit is cooling down."""
 
 
+class ProviderResponseTooLargeError(ValueError):
+    """Raised when a provider response exceeds the configured byte limit."""
+
+
 @dataclass
 class _ProviderState:
     lock: threading.RLock = field(default_factory=threading.RLock)
@@ -46,20 +50,31 @@ class _ProviderState:
     opened_until: float = 0.0
     inflight: dict[str, Future] = field(default_factory=dict)
     cache: dict[str, tuple[float, Any]] = field(default_factory=dict)
+    cache_bytes: int = 0
 
 
 class ProviderCoordinator:
     def __init__(
         self, *, min_interval: float = 1.0, failure_threshold: int = 5,
         cooldown: float = 30.0, dedupe_ttl: float = 2.0,
+        max_response_bytes: int = 10 * 1024 * 1024,
+        max_cache_bytes: int = 8 * 1024 * 1024,
+        max_cache_entries: int = 128,
         clock=time.monotonic, sleeper=time.sleep,
     ):
-        if min_interval < 0 or failure_threshold < 1 or cooldown <= 0 or dedupe_ttl < 0:
+        if (
+            min_interval < 0 or failure_threshold < 1 or cooldown <= 0
+            or dedupe_ttl < 0 or max_response_bytes < 1
+            or max_cache_bytes < 1 or max_cache_entries < 1
+        ):
             raise ValueError("Invalid provider coordinator limits.")
         self.min_interval = min_interval
         self.failure_threshold = failure_threshold
         self.cooldown = cooldown
         self.dedupe_ttl = dedupe_ttl
+        self.max_response_bytes = max_response_bytes
+        self.max_cache_bytes = max_cache_bytes
+        self.max_cache_entries = max_cache_entries
         self.clock = clock
         self.sleeper = sleeper
         self._states: dict[str, _ProviderState] = {}
@@ -86,6 +101,17 @@ class ProviderCoordinator:
         ))
         return hashlib.sha256(material).hexdigest()
 
+    @staticmethod
+    def _remove_cache_entry(state: _ProviderState, key: str) -> None:
+        cached = state.cache.pop(key, None)
+        if cached is not None:
+            state.cache_bytes = max(0, state.cache_bytes - len(cached[1]))
+
+    def _prune_expired_cache(self, state: _ProviderState, now: float) -> None:
+        for cache_key, (expires_at, _) in tuple(state.cache.items()):
+            if expires_at <= now:
+                self._remove_cache_entry(state, cache_key)
+
     def request_bytes(self, provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
         if not provider or timeout <= 0:
             raise ValueError("Provider name and positive timeout are required.")
@@ -95,11 +121,10 @@ class ProviderCoordinator:
         with state.lock:
             if state.opened_until > now:
                 raise CircuitOpenError(f"{provider} circuit is open.")
+            self._prune_expired_cache(state, now)
             cached = state.cache.get(key)
-            if cached and cached[0] > now:
-                return cached[1]
             if cached:
-                state.cache.pop(key, None)
+                return cached[1]
             future = state.inflight.get(key)
             owner = future is None
             if owner:
@@ -115,9 +140,13 @@ class ProviderCoordinator:
             if delay:
                 self.sleeper(delay)
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = response.read()
+                payload = response.read(self.max_response_bytes + 1)
             if not isinstance(payload, bytes):
                 raise TypeError("Provider response body must be bytes.")
+            if len(payload) > self.max_response_bytes:
+                raise ProviderResponseTooLargeError(
+                    f"{provider} response exceeded the {self.max_response_bytes}-byte limit."
+                )
         except BaseException as exc:
             # Always release coalesced waiters, including on process-level
             # interrupts, but only transport failures should trip the circuit.
@@ -135,8 +164,14 @@ class ProviderCoordinator:
             with state.lock:
                 state.failures = 0
                 state.opened_until = 0.0
-                if self.dedupe_ttl:
+                if self.dedupe_ttl and len(payload) <= self.max_cache_bytes:
+                    while state.cache and (
+                        len(state.cache) >= self.max_cache_entries
+                        or state.cache_bytes + len(payload) > self.max_cache_bytes
+                    ):
+                        self._remove_cache_entry(state, next(iter(state.cache)))
                     state.cache[key] = (self.clock() + self.dedupe_ttl, payload)
+                    state.cache_bytes += len(payload)
                 state.inflight.pop(key, None)
                 future.set_result(payload)
             return payload
@@ -151,7 +186,7 @@ class ProviderCoordinator:
             # Preserve the previous contract: malformed JSON is not cached.
             state = self._state(provider)
             with state.lock:
-                state.cache.pop(self._request_key(request), None)
+                self._remove_cache_entry(state, self._request_key(request))
             raise
         return result
 
