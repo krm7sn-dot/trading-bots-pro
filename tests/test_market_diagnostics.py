@@ -120,3 +120,58 @@ def test_read_only_diagnostic_response_size_is_bounded_without_leaking_url():
             "https://provider.invalid/path?apikey=secret",
             opener=lambda request, timeout: Response(),
         )
+
+
+
+def test_http_429_is_identified_without_exposing_request_url():
+    module = load_diagnostics()
+    secret_url = "https://calendar.invalid/feed?token=do-not-print"
+
+    def rate_limited(request, timeout):
+        raise module.urllib.error.HTTPError(
+            secret_url, 429, "Too Many Requests", hdrs=None, fp=None
+        )
+
+    with pytest.raises(module.ProviderRateLimitError, match="Economic calendar.*429") as error:
+        module._read_url(secret_url, provider="Economic calendar", opener=rate_limited)
+
+    assert "do-not-print" not in str(error.value)
+    assert secret_url not in str(error.value)
+
+
+def test_calendar_rate_limit_degrades_diagnostics_and_keeps_event_risk_unknown(monkeypatch):
+    module = load_diagnostics()
+    candles = [
+        {"datetime": f"2026-12-20T{hour:02d}:00:00+03:00",
+         "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.1}
+        for hour in range(10, 14)
+    ]
+
+    monkeypatch.setattr(module, "fetch_candles", lambda *args, **kwargs: candles)
+    monkeypatch.setattr(
+        module, "fetch_calendar",
+        lambda **kwargs: (_ for _ in ()).throw(
+            module.ProviderRateLimitError("Economic calendar rate limited the request (HTTP 429).")
+        ),
+    )
+    monkeypatch.setattr(module, "fetch_headlines", lambda *args, **kwargs: [])
+
+    class Validator:
+        @staticmethod
+        def build_market_snapshot(*args, **kwargs):
+            return {
+                "data_quality": {"ltf_closed_bars": 3, "htf_closed_bars": 3,
+                                 "fresh_headline_count": 0},
+                "economic_events": [],
+                "event_risk": "unknown",
+            }
+
+    monkeypatch.setattr(module, "_load_market_intelligence", lambda: Validator)
+    result = module.run_live_diagnostic("EUR/USD", "5min", "test-key")
+
+    assert result["status"] == "degraded"
+    assert result["calendar_status"] == "rate_limited"
+    assert result["event_risk"] == "unknown"
+    assert result["calendar_events"] == 0
+    assert result["trading"] == "not imported or executed"
+    assert result["scanner"] == "not started"
