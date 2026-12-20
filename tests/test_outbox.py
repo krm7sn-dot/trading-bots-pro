@@ -200,11 +200,6 @@ def test_expired_lease_owner_cannot_acknowledge_or_release_delivery(tmp_path):
     assert not mark_delivered(
         db, claimed["id"], claimed["lease_owner"], now=15
     )
-    assert not release_for_retry(
-        db, claimed["id"], claimed["lease_owner"],
-        error_type="TimeoutError", retry_delay=0,
-    ) if False else True
-
     # The old owner cannot mutate an expired lease even before another
     # dispatcher has reclaimed it.
     with sqlite3.connect(db) as conn:
