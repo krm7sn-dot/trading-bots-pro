@@ -288,3 +288,15 @@ def test_retry_release_checks_expiry_after_waiting_for_database_lock(tmp_path, m
         ),
         False,
     )
+
+
+def test_outbox_database_file_is_private_on_posix(tmp_path):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode semantics required")
+
+    db = tmp_path / "private-outbox.sqlite3"
+    init_outbox(db)
+    assert stat.S_IMODE(db.stat().st_mode) == 0o600
