@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_URL = "https://news.google.com/rss/search?"
 USER_AGENT = "trading-bots-pro-read-only-diagnostics/1.0"
+MAX_DIAGNOSTIC_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 class DiagnosticError(RuntimeError):
@@ -50,7 +51,10 @@ def _read_url(url: str, *, opener=None, timeout: int = 10) -> bytes:
     open_url = opener or urllib.request.urlopen
     try:
         with open_url(request, timeout=timeout) as response:
-            return response.read()
+            payload = response.read(MAX_DIAGNOSTIC_RESPONSE_BYTES + 1)
+        if len(payload) > MAX_DIAGNOSTIC_RESPONSE_BYTES:
+            raise DiagnosticError("Read-only data response exceeded the configured size limit.")
+        return payload
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
         # Do not include exception text: it can contain the API URL and key.
         raise DiagnosticError("Read-only data request failed; check connectivity/provider status.") from exc

@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "market_diagnostics.py"
 
@@ -97,3 +99,24 @@ def test_diagnostic_module_has_no_telegram_or_trading_imports():
     assert "send_message" not in source
     assert "auto_scanner_loop" not in source
     assert "place_order" not in source
+
+
+def test_read_only_diagnostic_response_size_is_bounded_without_leaking_url():
+    module = load_diagnostics()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size=-1):
+            payload = b"x" * (module.MAX_DIAGNOSTIC_RESPONSE_BYTES + 1)
+            return payload if size < 0 else payload[:size]
+
+    with pytest.raises(module.DiagnosticError, match="size limit"):
+        module._read_url(
+            "https://provider.invalid/path?apikey=secret",
+            opener=lambda request, timeout: Response(),
+        )
