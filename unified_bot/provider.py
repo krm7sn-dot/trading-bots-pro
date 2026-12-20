@@ -223,5 +223,7 @@ def request_json_data(provider: str, request: urllib.request.Request, *, timeout
         # Invalid JSON must not be replayed from the raw-byte dedupe cache.
         state = DEFAULT_PROVIDER_COORDINATOR._state(provider)
         with state.lock:
-            state.cache.pop(DEFAULT_PROVIDER_COORDINATOR._request_key(request), None)
+            DEFAULT_PROVIDER_COORDINATOR._remove_cache_entry(
+                state, DEFAULT_PROVIDER_COORDINATOR._request_key(request)
+            )
         raise
