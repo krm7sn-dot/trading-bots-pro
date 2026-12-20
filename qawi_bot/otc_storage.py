@@ -73,6 +73,8 @@ def save_otc_data(path: str | Path, data: dict[str, list[float]]) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary_name, target)
+        if os.name == "posix":
+            os.chmod(target, 0o600)
         temporary_name = None
     finally:
         if temporary_name is not None:

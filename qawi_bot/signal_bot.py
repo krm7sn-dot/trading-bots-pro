@@ -47,6 +47,13 @@ TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
 TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 STICKERS_FILE = RUNTIME_DIR / "stickers.json"
 
+
+def _ensure_runtime_directory() -> None:
+    RUNTIME_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix" and RUNTIME_DIR != PROJECT_DIR:
+        os.chmod(RUNTIME_DIR, 0o700)
+
+
 PAIRS = [
     "USD/JPY", "EUR/USD",
     "CAD/JPY", "AUD/JPY",
@@ -77,7 +84,7 @@ def load_stickers() -> dict:
 
 def _atomic_write_json(path: Path, data) -> None:
     """Write JSON atomically so interruption cannot leave a truncated file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_runtime_directory()
     tmp = path.with_name(path.name + ".tmp")
     try:
         with tmp.open("w", encoding="utf-8") as stream:
@@ -85,6 +92,8 @@ def _atomic_write_json(path: Path, data) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, path)
+        if os.name == "posix":
+            os.chmod(path, 0o600)
     finally:
         try:
             tmp.unlink(missing_ok=True)
@@ -745,6 +754,7 @@ def load_otc() -> dict[str, list[float]]:
     return load_otc_data(OTC_FILE)
 
 def save_otc(data: dict[str, list[float]]) -> None:
+    _ensure_runtime_directory()
     save_otc_data(OTC_FILE, data)
 
 OTC_MANUAL: dict[str, list[float]] = load_otc()

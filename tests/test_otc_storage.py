@@ -82,3 +82,14 @@ def test_otc_storage_cleans_temp_file_after_replace_failure(tmp_path, monkeypatc
 
     assert not path.exists()
     assert list(tmp_path.glob(f".{path.name}.*.tmp")) == []
+
+
+def test_otc_storage_file_is_private_on_posix(tmp_path):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode semantics required")
+    path = tmp_path / "private" / "otc_closes.json"
+    save_otc_data(path, {"EUR/USD": [1.1]})
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
