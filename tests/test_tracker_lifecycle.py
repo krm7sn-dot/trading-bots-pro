@@ -248,3 +248,23 @@ def test_signal_event_ledger_is_append_only_and_captures_evaluation(
         ("SIGNAL_RECORDED", "PENDING"),
         ("SIGNAL_EVALUATED", "WIN"),
     ]
+
+
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+def test_tracker_database_file_is_private_on_posix(tracker_path, tmp_path, monkeypatch):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode semantics required")
+
+    module_name = f"private_tracker_{tracker_path.parent.name}"
+    spec = importlib.util.spec_from_file_location(module_name, tracker_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    database = tmp_path / tracker_path.parent.name / "private.sqlite3"
+    monkeypatch.setattr(module, "DB_PATH", database)
+    with module._connection():
+        pass
+    assert stat.S_IMODE(database.stat().st_mode) == 0o600

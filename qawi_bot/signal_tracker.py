@@ -57,6 +57,9 @@ TF_SECONDS = {
 def _connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    if os.name == "posix":
+        # Signal history and delivery payloads may contain private chat IDs.
+        os.chmod(DB_PATH, 0o600)
     conn.execute("PRAGMA busy_timeout=30000")
     return conn
 
