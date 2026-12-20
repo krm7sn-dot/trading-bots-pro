@@ -38,4 +38,4 @@ Tracker database operations use a dedicated connection context that commits or r
 
 ## Dependency and CI checks
 
-CI runs the test suite on Python 3.10, 3.11, 3.12, 3.13, and 3.14 and executes `python -m pip check` after dependency installation.
+CI runs the test suite on Python 3.10, 3.11, 3.12, 3.13, and 3.14 compiles all Python sources, and executes `python -m pip check` after dependency installation.
