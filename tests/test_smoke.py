@@ -1363,8 +1363,9 @@ def test_news_radar_cache_freshness_and_failed_feeds(monkeypatch):
             def __exit__(self, *args):
                 return False
 
-            def read(self):
-                return b"<rss><channel></channel></rss>"
+            def read(self, size=-1):
+            payload = b"<rss><channel></channel></rss>"
+            return payload if size < 0 else payload[:size]
 
         module._CACHE.update(
             ts=100.0,
@@ -1415,8 +1416,9 @@ def test_valid_empty_calendar_is_available_for_gold_and_forex(tmp_path, monkeypa
             return self
         def __exit__(self, *args):
             return False
-        def read(self):
-            return b"[]"
+        def read(self, size=-1):
+            payload = b"[]"
+            return payload if size < 0 else payload[:size]
 
     forex = load("forex_calendar_empty_test", ROOT / "qawi_bot" / "forex_news.py")
     monkeypatch.setattr(forex, "CACHE_FILE", str(tmp_path / "fx-empty.json"))
@@ -1518,8 +1520,9 @@ def test_news_radar_joins_headlines_with_real_newlines(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
-            return rss
+        def read(self, size=-1):
+            payload = rss
+            return payload if size < 0 else payload[:size]
 
     for folder in ("gold_bot", "qawi_bot"):
         radar = load(folder + "_newline_radar", ROOT / folder / "news_radar.py")
