@@ -15,6 +15,12 @@ services:
       - gold-data:/app/gold_bot/data
       - forex-data:/app/qawi_bot/data
     init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     tmpfs:
       - /tmp
     security_opt:
