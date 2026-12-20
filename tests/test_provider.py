@@ -1,5 +1,7 @@
+import io
 import json
 import threading
+import urllib.error
 import urllib.request
 
 import pytest
@@ -303,3 +305,51 @@ def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
         "economic_calendar", request, timeout=1
     ) == {"recovered": True}
     assert calls == ["https://calendar.invalid/events"] * 2
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_http_client_errors_do_not_open_provider_circuit(monkeypatch, status):
+    calls = []
+
+    def unauthorized(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(
+            request.full_url, status, "client error", {}, io.BytesIO(b"error")
+        )
+
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", unauthorized)
+    with pytest.raises(urllib.error.HTTPError):
+        coordinator.request_json("twelve_data", _request("https://provider.invalid/bad"), timeout=1)
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _Response({"ok": True})),
+    )
+    assert coordinator.request_json(
+        "twelve_data", _request("https://provider.invalid/recovered"), timeout=1
+    ) == {"ok": True}
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_transient_http_errors_open_provider_circuit(monkeypatch, status):
+    calls = []
+
+    def transient(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(
+            request.full_url, status, "temporary provider failure", {}, io.BytesIO(b"retry")
+        )
+
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", transient)
+    with pytest.raises(urllib.error.HTTPError):
+        coordinator.request_json("twelve_data", _request("https://provider.invalid/fail"), timeout=1)
+    with pytest.raises(CircuitOpenError):
+        coordinator.request_json("twelve_data", _request("https://provider.invalid/blocked"), timeout=1)
+    assert len(calls) == 1
