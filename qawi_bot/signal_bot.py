@@ -41,7 +41,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 
 _ENGINE_ENV = current_engine_environment("forex")
 RUNTIME_DIR = Path(
-    engine_env_get("QAWI_RUNTIME_DATA_DIR", str(PROJECT_DIR), _ENGINE_ENV)
+    engine_env_get("QAWI_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or str(PROJECT_DIR)
 ).expanduser().resolve()
 TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
 TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
