@@ -117,8 +117,9 @@ class ProviderCoordinator:
             raise ValueError("Provider name and positive timeout are required.")
         state = self._state(provider)
         key = self._request_key(request)
-        now = self.clock()
         with state.lock:
+            # Read time after lock acquisition so waiting cannot revive an expired cache entry.
+            now = self.clock()
             if state.opened_until > now:
                 raise CircuitOpenError(f"{provider} circuit is open.")
             self._prune_expired_cache(state, now)
