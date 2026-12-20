@@ -44,3 +44,34 @@ def test_password_prompt_matches_encryption_minimum(monkeypatch):
 
  monkeypatch.setattr(secrets_vault.getpass, "getpass", lambda prompt: "x" * 20)
  assert secrets_vault._password() == "x" * 20
+
+
+def test_docker_build_context_excludes_all_dotenv_variants():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    patterns = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert ".env" in patterns
+    assert "**/.env" in patterns
+    assert ".env.*" in patterns
+    assert "**/.env.*" in patterns
+
+
+
+def test_vault_allowlist_covers_all_supported_env_template_settings():
+    from tools.secrets_vault import ALLOWED_KEYS
+
+    supported = {
+        "ZAQORA_BOT_TOKEN", "ADMIN_ID", "TD_API_KEY", "UNIFIED_DRY_RUN",
+        "GOLD_SIGNAL_DB_PATH", "QAWI_SIGNAL_DB_PATH",
+        "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "GOLD_RISK_COSTS_JSON",
+        "QAWI_RISK_MAX_DAILY_DRAWDOWN_PCT", "QAWI_RISK_COSTS_JSON",
+        "GOLD_AI_SHADOW_ENABLED", "QAWI_AI_SHADOW_ENABLED",
+        "GEMINI_API_KEY", "GEMINI_MODEL", "GOLD_AUTO_SCANNER_ENABLED",
+        "GOLD_BROADCAST_ENABLED", "GOLD_BOT_TOKEN", "QAWI_BOT_TOKEN",
+        "SIGNAL_DB_PATH", "RISK_MAX_DAILY_DRAWDOWN_PCT",
+        "RISK_COSTS_JSON", "AI_SHADOW_ENABLED",
+    }
+    assert supported <= ALLOWED_KEYS
+    parsed = parse_env("\n".join(f"{key}=configured" for key in supported))
+    assert set(parsed) == supported

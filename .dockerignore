@@ -6,6 +6,8 @@
 **/.venv*
 venv*
 **/venv*
+.env.*
+**/.env.*
 .secrets.vault
 *.vault
 __pycache__
@@ -20,6 +22,11 @@ htmlcov
 *.sqlite3
 *.db
 gold_bot/data
+gold_bot/images/
+gold_bot/stickers.json
+gold_bot/subscribers.json
 qawi_bot/data
+qawi_bot/stickers.json
+qawi_bot/otc_closes.json
 logs
 **/logs

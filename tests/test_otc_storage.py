@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -12,7 +13,7 @@ def test_otc_storage_round_trip_and_caps_history(tmp_path):
     save_otc_data(path, {"EUR/USD": values})
 
     assert load_otc_data(path) == {"EUR/USD": [float(x) for x in values[-60:]]}
-    assert not path.with_name(path.name + ".tmp").exists()
+    assert list(path.parent.glob(f".{path.name}.*.tmp")) == []
 
 
 @pytest.mark.parametrize("bad_value", [True, 0, -1, float("inf"), float("nan"), "1.25"])
@@ -36,12 +37,35 @@ def test_otc_storage_rejects_corrupt_file_without_overwriting_it(tmp_path):
     assert path.read_text(encoding="utf-8") == original
 
 
+def test_otc_storage_rejects_invalid_utf8_without_exposing_decoder_error(tmp_path):
+    path = tmp_path / "otc_closes.json"
+    path.write_bytes(b'{"EUR/USD": [1.1]}\xff')
+
+    with pytest.raises(ValueError, match="OTC storage is unreadable"):
+        load_otc_data(path)
+
+
 def test_otc_storage_rejects_non_object_json(tmp_path):
     path = tmp_path / "otc_closes.json"
     path.write_text(json.dumps([1.1, 1.2]), encoding="utf-8")
 
     with pytest.raises(ValueError):
         load_otc_data(path)
+
+
+def test_otc_storage_uses_isolated_temp_files_for_concurrent_writers(tmp_path):
+    path = tmp_path / "otc_closes.json"
+
+    def write(value):
+        save_otc_data(path, {"EUR/USD": [value]})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(1, 33)))
+
+    stored = load_otc_data(path)
+    assert len(stored["EUR/USD"]) == 1
+    assert 1 <= stored["EUR/USD"][0] <= 32
+    assert list(tmp_path.glob(f".{path.name}.*.tmp")) == []
 
 
 def test_otc_storage_cleans_temp_file_after_replace_failure(tmp_path, monkeypatch):
@@ -57,4 +81,4 @@ def test_otc_storage_cleans_temp_file_after_replace_failure(tmp_path, monkeypatc
         save_otc_data(path, {"EUR/USD": [1.1, 1.2]})
 
     assert not path.exists()
-    assert not path.with_name(path.name + ".tmp").exists()
+    assert list(tmp_path.glob(f".{path.name}.*.tmp")) == []

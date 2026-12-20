@@ -2,6 +2,8 @@
 import asyncio
 import json
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -188,3 +190,101 @@ def test_expired_lease_cannot_be_revived_by_old_owner(tmp_path):
         db, [claimed["id"]], claimed["lease_owner"],
         lease_seconds=30, now=15,
     ) == 0
+
+
+def test_expired_lease_owner_cannot_acknowledge_or_release_delivery(tmp_path):
+    from unified_bot.outbox import mark_delivered, release_for_retry
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "expired:ack", {"text": "old"}, now=10)
+    claimed = claim_pending(db, now=10, lease_seconds=5)[0]
+
+    assert not mark_delivered(
+        db, claimed["id"], claimed["lease_owner"], now=15
+    )
+    # The old owner cannot mutate an expired lease even before another
+    # dispatcher has reclaimed it.
+    with sqlite3.connect(db) as conn:
+        row = conn.execute(
+            "SELECT state, lease_owner, lease_until FROM delivery_outbox WHERE id=?",
+            (claimed["id"],),
+        ).fetchone()
+    assert row[0] == "inflight"
+    assert row[1] == claimed["lease_owner"]
+    assert row[2] == 15
+
+
+def test_expired_lease_owner_cannot_release_delivery_at_expiry(tmp_path, monkeypatch):
+    from unified_bot.outbox import release_for_retry
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "expired:release", {"text": "old"}, now=10)
+    claimed = claim_pending(db, now=10, lease_seconds=5)[0]
+    monkeypatch.setattr("unified_bot.outbox.time.time", lambda: 15.0)
+
+    assert not release_for_retry(
+        db, claimed["id"], claimed["lease_owner"],
+        error_type="TimeoutError", retry_delay=0,
+    )
+    assert _rows(db)[0][1] == "inflight"
+
+
+
+def _assert_lease_mutation_uses_time_after_lock(db, monkeypatch, operation, expected):
+    # Hold SQLite's write lock so the mutation must wait. Its wall clock moves
+    # beyond the lease expiry while waiting; it must use the later timestamp.
+    lock = sqlite3.connect(db, timeout=30)
+    lock.execute("BEGIN IMMEDIATE")
+    clock = {"now": 9.0}
+    monkeypatch.setattr("unified_bot.outbox.time.time", lambda: clock["now"])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(operation)
+        threading.Event().wait(0.1)
+        clock["now"] = 11.0
+        lock.rollback()
+        lock.close()
+        assert future.result(timeout=5) == expected
+
+
+def test_acknowledgement_checks_expiry_after_waiting_for_database_lock(tmp_path, monkeypatch):
+    from unified_bot.outbox import mark_delivered
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "lock:ack", {"text": "old"}, now=5)
+    item = claim_pending(db, now=5, lease_seconds=5)[0]
+    _assert_lease_mutation_uses_time_after_lock(
+        db, monkeypatch,
+        lambda: mark_delivered(db, item["id"], item["lease_owner"]),
+        False,
+    )
+
+
+def test_lease_renewal_checks_expiry_after_waiting_for_database_lock(tmp_path, monkeypatch):
+    from unified_bot.outbox import renew_leases
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "lock:renew", {"text": "old"}, now=5)
+    item = claim_pending(db, now=5, lease_seconds=5)[0]
+    _assert_lease_mutation_uses_time_after_lock(
+        db, monkeypatch,
+        lambda: renew_leases(
+            db, [item["id"]], item["lease_owner"], lease_seconds=30
+        ),
+        0,
+    )
+
+
+def test_retry_release_checks_expiry_after_waiting_for_database_lock(tmp_path, monkeypatch):
+    from unified_bot.outbox import release_for_retry
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "lock:release", {"text": "old"}, now=5)
+    item = claim_pending(db, now=5, lease_seconds=5)[0]
+    _assert_lease_mutation_uses_time_after_lock(
+        db, monkeypatch,
+        lambda: release_for_retry(
+            db, item["id"], item["lease_owner"],
+            error_type="TimeoutError", retry_delay=0,
+        ),
+        False,
+    )

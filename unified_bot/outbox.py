@@ -184,9 +184,12 @@ def renew_leases(
         raise ValueError("lease_seconds must be positive")
     if not item_ids:
         return 0
-    timestamp = float(time.time()) if now is None else float(now)
     renewed = 0
     with _managed_connection(db_path) as conn:
+        # Acquire the write lock before reading wall time. Otherwise a busy
+        # database can make a stale pre-lock timestamp revive an expired lease.
+        conn.execute("BEGIN IMMEDIATE")
+        timestamp = float(time.time()) if now is None else float(now)
         for item_id in item_ids:
             cursor = conn.execute(
                 """UPDATE delivery_outbox SET lease_until=?
@@ -230,14 +233,18 @@ async def _keep_claimed_leases_alive(
 def mark_delivered(
     db_path: str | Path, item_id: int, lease_owner: str, *, now: int | None = None
 ) -> bool:
-    timestamp = int(time.time()) if now is None else int(now)
     with _managed_connection(db_path) as conn:
+        # The timestamp must describe the instant after SQLite grants the
+        # write lock, not the instant before a potentially long busy wait.
+        conn.execute("BEGIN IMMEDIATE")
+        timestamp = float(time.time()) if now is None else float(now)
         cursor = conn.execute(
             """UPDATE delivery_outbox
                SET state='delivered', delivered_at=?, lease_owner=NULL,
                    lease_until=NULL, last_error=NULL
-               WHERE id=? AND state='inflight' AND lease_owner=?""",
-            (timestamp, item_id, lease_owner),
+               WHERE id=? AND state='inflight' AND lease_owner=?
+                 AND lease_until > ?""",
+            (timestamp, item_id, lease_owner, timestamp),
         )
         return cursor.rowcount == 1
 
@@ -254,12 +261,16 @@ def release_for_retry(
     """Release only the current lease; store an exception type, never its text."""
     if retry_delay < 0 or max_attempts < 1:
         raise ValueError("retry_delay must be nonnegative and max_attempts positive")
-    timestamp = int(time.time())
     safe_error = "".join(ch for ch in str(error_type) if ch.isalnum() or ch in "._-")[:80]
     with _managed_connection(db_path) as conn:
+        # Serialize with claim/renew/ack operations, then evaluate expiry.
+        conn.execute("BEGIN IMMEDIATE")
+        timestamp = time.time()
         row = conn.execute(
-            "SELECT attempts FROM delivery_outbox WHERE id=? AND state='inflight' AND lease_owner=?",
-            (item_id, lease_owner),
+            """SELECT attempts FROM delivery_outbox
+               WHERE id=? AND state='inflight' AND lease_owner=?
+                 AND lease_until > ?""",
+            (item_id, lease_owner, timestamp),
         ).fetchone()
         if row is None:
             return False
@@ -268,9 +279,10 @@ def release_for_retry(
             """UPDATE delivery_outbox
                SET state=?, available_at=?, lease_owner=NULL, lease_until=NULL,
                    last_error=?
-               WHERE id=? AND state='inflight' AND lease_owner=?""",
+               WHERE id=? AND state='inflight' AND lease_owner=?
+                 AND lease_until > ?""",
             ("dead" if dead else "pending", timestamp + retry_delay, safe_error,
-             item_id, lease_owner),
+             item_id, lease_owner, timestamp),
         )
         return cursor.rowcount == 1
 
