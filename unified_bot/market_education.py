@@ -113,10 +113,22 @@ def _ict_smc(rows: list[dict]) -> str:
         tags.append("BOS صاعد فوق آخر قمة مؤكدة")
         if trend == "bearish":
             tags.append("احتمال CHOCH صاعد مقابل البنية السابقة")
+        opposite = [row for row in rows[-7:-1] if row["close"] < row["open"]]
+        if opposite:
+            block = opposite[-1]
+            tags.append(
+                f"منطقة Bullish Order Block مرشحة {block['low']:.6g}-{block['high']:.6g}"
+            )
     elif last["close"] < low:
         tags.append("BOS هابط تحت آخر قاع مؤكد")
         if trend == "bullish":
             tags.append("احتمال CHOCH هابط مقابل البنية السابقة")
+        opposite = [row for row in rows[-7:-1] if row["close"] > row["open"]]
+        if opposite:
+            block = opposite[-1]
+            tags.append(
+                f"منطقة Bearish Order Block مرشحة {block['low']:.6g}-{block['high']:.6g}"
+            )
     first, third = rows[-3], rows[-1]
     if third["low"] > first["high"]:
         tags.append("فجوة قيمة عادلة صاعدة FVG مرشحة")
