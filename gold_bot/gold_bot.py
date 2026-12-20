@@ -567,6 +567,10 @@ async def auto_scanner_loop(app):
             logging.error("Radar loop error (%s)", type(e).__name__)
 
 
+def _configure_standalone_safety() -> None:
+    SafetyGate.configure_environment(_ENGINE_ENV)
+
+
 def _unified_dry_run_enabled() -> bool:
     return SafetyGate.dry_run_enabled()
 
@@ -759,7 +763,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 if __name__ == "__main__":
     # Standalone entrypoints must use the same dotenv snapshot as their engine
     # configuration for both the dry-run decision and all provider gates.
-    SafetyGate.configure_environment(_ENGINE_ENV)
+    _configure_standalone_safety()
     if _unified_dry_run_enabled():
         print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
         raise SystemExit(0)
