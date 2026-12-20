@@ -784,7 +784,8 @@ def test_analyzers_distinguish_real_and_estimated_volume():
             assert result["volume_source"] == "ESTIMATED_OR_INCOMPLETE"
             assert result["delta_bias"] == "NEUTRAL"
             assert result["buy_pct"] == 50.0
-            assert result["poc"] > 0
+            assert result["poc"] is None
+            assert result["position"] == "UNAVAILABLE"
 
 
 def test_scalping_volume_spike_requires_complete_real_volume():
