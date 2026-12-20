@@ -712,3 +712,14 @@ print("isolated_engine_config_without_global_env_mutation=True")
         check=True,
     )
     assert "isolated_engine_config_without_global_env_mutation=True" in result.stdout
+
+
+def test_standalone_engines_configure_safety_from_dotenv_snapshot(monkeypatch):
+    from gold_bot import gold_bot as gold
+    from qawi_bot import signal_bot as forex
+
+    for module in (gold, forex):
+        snapshot = {"UNIFIED_DRY_RUN": "0"}
+        monkeypatch.setattr(module, "_ENGINE_ENV", snapshot)
+        module._configure_standalone_safety()
+        assert module.SafetyGate.dry_run_enabled() is False
