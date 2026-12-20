@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 
 from unified_bot.ctrader_readonly import (
-    CTraderReadOnlyConfig, PERIODS, assess_history, persist_rotated_tokens,
+    CTraderReadOnlyConfig, PERIODS, assess_history, classify_history_quality, persist_rotated_tokens,
     refresh_access_token, select_symbol, trendbar_to_ohlcv, validate_bars,
 )
 
@@ -225,9 +225,15 @@ def run_readonly(config, symbols_requested, periods, count, *, env_file=".env"):
                 minimum=20 if period == "H4" else min(20, count),
             )
             assessment = assess_history(bars, period)
+            history_quality = classify_history_quality(
+                received_count=len(bars), requested_count=int(count),
+                missing_bars=assessment["missing_bars"],
+                minimum=20 if period == "H4" else min(20, int(count)),
+            )
             results["symbols"][name]["timeframes"][period] = {
                 "count": len(bars), "requested_count": int(count),
                 "count_deficit": max(0, int(count) - len(bars)),
+                "history_quality": history_quality,
                 "latest_candle_utc": bars[-1]["datetime"],
                 "latest_close": bars[-1]["close"],
                 "latest_tick_volume": bars[-1]["volume"],

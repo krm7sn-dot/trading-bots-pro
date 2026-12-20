@@ -144,7 +144,7 @@ from datetime import datetime, timezone
 import json
 
 from unified_bot.ctrader_readonly import (
-    assess_history, persist_rotated_tokens, refresh_access_token,
+    assess_history, classify_history_quality, persist_rotated_tokens, refresh_access_token,
 )
 
 
@@ -255,3 +255,29 @@ def test_rotated_tokens_are_atomically_persisted_without_touching_other_env_valu
     assert "CTRADER_ACCESS_TOKEN=new-a" in saved
     assert "CTRADER_REFRESH_TOKEN=new-r" in saved
     assert "KEEP=value" in saved
+
+
+
+@pytest.mark.parametrize(
+    ("received", "requested", "missing", "expected"),
+    [
+        (60, 60, 0, "COMPLETE"),
+        (60, 60, 3, "GAPPED"),
+        (59, 60, 0, "SHORT"),
+        (19, 60, 0, "SHORT"),
+        (59, 60, 3, "SHORT"),
+    ],
+)
+def test_history_quality_classification(received, requested, missing, expected):
+    assert classify_history_quality(
+        received_count=received,
+        requested_count=requested,
+        missing_bars=missing,
+        minimum=20,
+    ) == expected
+
+
+def test_history_quality_short_takes_precedence_over_gaps():
+    assert classify_history_quality(
+        received_count=18, requested_count=60, missing_bars=4, minimum=20
+    ) == "SHORT"

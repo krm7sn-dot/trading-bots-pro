@@ -172,6 +172,21 @@ def assess_history(
     return result
 
 
+
+def classify_history_quality(
+    *, received_count: int, requested_count: int, missing_bars: int = 0,
+    minimum: int = 20,
+) -> str:
+    """Return COMPLETE, GAPPED, or SHORT for a period's returned candle set."""
+    received = max(0, int(received_count))
+    requested = max(0, int(requested_count))
+    if received < min(int(minimum), requested) or received < requested:
+        return "SHORT"
+    if int(missing_bars) > 0:
+        return "GAPPED"
+    return "COMPLETE"
+
+
 def refresh_access_token(config: CTraderReadOnlyConfig, *, opener=urlopen) -> tuple[str, str, int]:
     """Rotate cTrader OAuth tokens using Spotware's documented refresh-token endpoint."""
     if not config.refresh_token:
