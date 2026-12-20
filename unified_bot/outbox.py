@@ -240,7 +240,7 @@ def mark_delivered(
         timestamp = float(time.time()) if now is None else float(now)
         cursor = conn.execute(
             """UPDATE delivery_outbox
-               SET state='delivered, delivered_at=?, lease_owner=NULL,
+               SET state='delivered', delivered_at=?, lease_owner=NULL,
                    lease_until=NULL, last_error=NULL
                WHERE id=? AND state='inflight' AND lease_owner=?
                  AND lease_until > ?""",
