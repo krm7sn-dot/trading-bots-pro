@@ -28,8 +28,9 @@ def run_readonly(config, symbols_requested, periods, count):
         ProtoOAApplicationAuthReq, ProtoOAApplicationAuthRes,
         ProtoOAAccountAuthReq, ProtoOAAccountAuthRes,
         ProtoOASymbolsListReq, ProtoOASymbolsListRes,
-        ProtoOAGetTrendbarsReq, ProtoOAGetTrendbarsRes, ProtoOATrendbarPeriod,
+        ProtoOAGetTrendbarsReq, ProtoOAGetTrendbarsRes,
     )
+    from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod
     from twisted.internet import reactor, defer
 
     client = Client(EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT, TcpProtocol)
@@ -99,12 +100,12 @@ def run_readonly(config, symbols_requested, periods, count):
                         req.period = ProtoOATrendbarPeriod.Value(req_period)
                         req.count = int(count)
                         req.toTimestamp = int(time.time() * 1000)
-                        req.fromTimestamp = int((time.time() - count * 4 * 60 * 60 * 60) * 1000)
+                        period_seconds = {\"M1\": 60, \"M5\": 300, \"M15\": 900, \"M30\": 1800, \"H1\": 3600, \"H4\": 14400}[req_period]\n                        req.fromTimestamp = int((time.time() - count * period_seconds * 2) * 1000)
                         return send(req).addCallback(
                             lambda response: store_bars(response, req_name, req_period, req_digits)
                         )
                     chain.addCallback(fetch_period)
-            chain.addBoth(lambda value: (stop(), value)[1])
+            chain.addErrback(fail)\n            chain.addBoth(lambda value: (stop(), value)[1])
             return chain
 
         def store_bars(envelope, name, period, digits):
