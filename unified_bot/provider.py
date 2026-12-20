@@ -25,7 +25,12 @@ _TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 def _counts_toward_provider_circuit(exc: BaseException) -> bool:
     """Count network failures and transient HTTP statuses, not client errors."""
     if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in _TRANSIENT_HTTP_STATUS
+        status = exc.code
+        try:
+            exc.close()
+        except OSError:
+            pass
+        return status in _TRANSIENT_HTTP_STATUS
     return isinstance(exc, (urllib.error.URLError, TimeoutError, OSError))
 
 
