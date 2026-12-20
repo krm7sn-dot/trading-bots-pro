@@ -1,0 +1,50 @@
+name: Dry-run market safety validation
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run-validation:
+    name: Gold and Qawi fail-closed market validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UNIFIED_DRY_RUN: "1"
+      GOLD_BROADCAST_ENABLED: "0"
+      GOLD_AUTO_SCANNER_ENABLED: "0"
+      QAWI_BROADCAST_ENABLED: "0"
+      QAWI_AUTO_SCANNER_ENABLED: "0"
+      TRADING_BOTS_DISABLE_TRACKER_RESUME: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+      - name: Verify dry-run and dispatch safety flags
+        run: |
+          python - <<'PY'
+          import os
+          assert os.environ["UNIFIED_DRY_RUN"] == "1"
+          for name in (
+              "GOLD_BROADCAST_ENABLED",
+              "GOLD_AUTO_SCANNER_ENABLED",
+              "QAWI_BROADCAST_ENABLED",
+              "QAWI_AUTO_SCANNER_ENABLED",
+          ):
+              assert os.environ[name] == "0", name
+          print("PASS: dry-run enforced; broadcast and auto-scanner flags disabled.")
+          PY
+      - name: Run offline market safety validation
+        run: python -m pytest -q tests/test_dry_run_validation.py
