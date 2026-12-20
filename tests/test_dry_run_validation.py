@@ -154,3 +154,31 @@ def test_qawi_scalping_rejects_missing_or_insufficient_h4(monkeypatch, h4_count)
 
     assert direction == "WAIT"
     assert "H4" in note
+def test_gold_scalping_context_identifies_h4_timeframe(monkeypatch):
+    gold = importlib.import_module("gold_bot.gold_bot")
+    monkeypatch.setattr(gold, "_CACHE", {})
+    ltf = make_candles(70, 300, 300)
+    h4 = make_candles(60, 4 * 3600, 4 * 3600)
+    monkeypatch.setattr(gold, "fetch_gold_candles", lambda *_args, **_kwargs: ltf)
+    monkeypatch.setattr(gold, "get_htf_gold", lambda *_args, **_kwargs: h4)
+
+    class FakeAnalyzer:
+        def __init__(self, candles_ltf, candles_h4):
+            assert candles_ltf is ltf
+            assert candles_h4 is h4
+
+        def analyze_h4_trend(self):
+            return "BULLISH", "H4 bullish"
+
+        def generate_scalping_signal(self):
+            return {"signal": "CALL", "confidence": 80, "reasons": ["test scalp"]}
+
+    monkeypatch.setattr(gold, "MegaMarketAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(gold, "_apply_gold_risk", lambda direction, report: (direction, report))
+    context = {}
+
+    direction, _ = gold.analyze_gold("scalp", context)
+
+    assert direction == "CALL"
+    assert context["timeframe"] == "5min"
+    assert context["htf_timeframe"] == "4h"
