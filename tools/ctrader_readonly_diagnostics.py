@@ -56,7 +56,23 @@ def run_readonly(config, symbols_requested, periods, count):
         ProtoOASymbolsListReq, ProtoOASymbolsListRes,
         ProtoOAGetTrendbarsReq, ProtoOAGetTrendbarsRes,
     )
-    from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod\n    protocol_error_types = tuple(t for t in (ProtoOAErrorRes, ProtoErrorRes) if t is not None)
+    from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod
+    import importlib
+
+    protocol_error_types = []
+    for module_name in (
+        "ctrader_open_api.messages.OpenApiMessages_pb2",
+        "ctrader_open_api.messages.OpenApiCommonMessages_pb2",
+    ):
+        try:
+            message_module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        for type_name in ("ProtoOAErrorRes", "ProtoErrorRes"):
+            error_type = getattr(message_module, type_name, None)
+            if isinstance(error_type, type) and error_type not in protocol_error_types:
+                protocol_error_types.append(error_type)
+    protocol_error_types = tuple(protocol_error_types)
     from twisted.internet import reactor, defer
 
     client = Client(EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT, TcpProtocol)
