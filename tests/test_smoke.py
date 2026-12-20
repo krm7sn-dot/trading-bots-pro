@@ -180,6 +180,24 @@ def test_engines_validate_candles_and_preserve_ltf_volume():
         assert evaluate(invalid_volume)["signal"] == "WAIT"
 
 
+def _assert_env_template_has_no_secret_values(content: str) -> None:
+    safe_defaults = {
+        "AI_SHADOW_ENABLED": {"0"},
+        "GOLD_AUTO_SCANNER_ENABLED": {"0"},
+        "GOLD_BROADCAST_ENABLED": {"0"},
+        "CTRADER_ENV": {"demo"},
+        "CTRADER_READ_ONLY": {"1"},
+    }
+    for line in content.splitlines():
+        if "=" not in line or line.lstrip().startswith("#"):
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        assert not value or value in safe_defaults.get(key, set()), (
+            f"Unexpected non-empty environment template value for {key}"
+        )
+
+
 def test_env_examples_are_tracked_and_secret_free():
     for bot in ("gold_bot", "qawi_bot"):
         path = ROOT / bot / ".env.example"
@@ -188,7 +206,7 @@ def test_env_examples_are_tracked_and_secret_free():
         assert "TD_API_KEY=" in content
         assert "ADMIN_ID=" in content
         assert "AI_SHADOW_ENABLED=0" in content
-        assert all(not value.strip() or (key.strip() in {"AI_SHADOW_ENABLED", "GOLD_AUTO_SCANNER_ENABLED", "GOLD_BROADCAST_ENABLED"} and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
+        _assert_env_template_has_no_secret_values(content)
 
 def test_gitignore_keeps_env_templates_trackable():
     rules = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -604,7 +622,7 @@ def test_environment_templates_use_dedicated_bot_tokens():
         assert token_line in content
         assert "TD_API_KEY=" in content
         assert "ADMIN_ID=" in content
-        assert all(not value.strip() or (key.strip() in {"AI_SHADOW_ENABLED", "GOLD_AUTO_SCANNER_ENABLED", "GOLD_BROADCAST_ENABLED"} and value.strip() == "0") for line in content.splitlines() if "=" in line for key, value in [line.split("=", 1)])
+        _assert_env_template_has_no_secret_values(content)
 
 
 def test_unexpected_evaluation_error_releases_claim_and_retries(tmp_path, monkeypatch):
