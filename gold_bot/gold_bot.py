@@ -56,6 +56,7 @@ def is_admin(update: Update) -> bool:
 TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 AUTO_SCANNER_ENABLED = engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
+TELEGRAM_POLLING_ONLY = engine_env_get("TELEGRAM_POLLING_ONLY", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_DIR = os.path.abspath(
@@ -490,6 +491,8 @@ PENDING_MEDIA = {}
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
+    if TELEGRAM_POLLING_ONLY and (not update.message or not update.message.text):
+        return
     if update.message and update.message.sticker:
         sid = update.message.sticker.file_id
         STICKERS["WAIT"] = sid
@@ -500,6 +503,15 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message and update.message.text:
         cid = update.effective_chat.id
         t = update.message.text.strip()
+        if TELEGRAM_POLLING_ONLY:
+            tf_buttons = {"1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"}
+            if t in tf_buttons:
+                await update.message.reply_text(
+                    f"🧪 وضع اختبار Telegram فقط: استُقبل زر {t} بنجاح.\n"
+                    "لم يتم جلب بيانات السوق أو تحليلها أو إنشاء/إرسال أي إشارة.",
+                    reply_markup=gold_reply_keyboard(),
+                )
+            return
         if t == "📰 أخبار أربيل":
             await update.message.reply_text("📰 جاري جلب أخبار الذهب بتوقيت أربيل...", reply_markup=gold_reply_keyboard())
             try:
@@ -710,9 +722,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
-    SafetyGate.require_telegram_send()
     query = update.callback_query
     cid = query.message.chat_id
+    if TELEGRAM_POLLING_ONLY:
+        await query.answer("🧪 وضع الاختبار فقط؛ التحليل والإشارات متوقفان.")
+        await query.message.reply_text(
+            "🧪 تم استلام ضغط الزر. لا توجد اتصالات سوق أو تحليلات أو إشارات في وضع الاختبار.",
+            reply_markup=gold_reply_keyboard(),
+        )
+        return
+    SafetyGate.require_telegram_send()
 
     if query.data == "gold_news":
         await query.answer("جاري جلب أخبار الذهب والتقويم الاقتصادي...")
@@ -772,6 +791,15 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update) or not update.message:
+        return
+    if TELEGRAM_POLLING_ONLY:
+        await update.message.reply_text(
+            "🟢 Zaqora Gold — Telegram polling-only\n"
+            "• Telegram: يعمل\n• السوق وواجهات البيانات: غير مستخدمة\n"
+            "• التحليل والإشارات: محظورة في وضع الاختبار\n"
+            "• الماسح التلقائي والبث: متوقفان",
+            reply_markup=gold_reply_keyboard(),
+        )
         return
     risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
     worker_status = (
@@ -842,7 +870,9 @@ if __name__ == "__main__":
     # Standalone entrypoints must use the same dotenv snapshot as their engine
     # configuration for both the dry-run decision and all provider gates.
     _configure_standalone_safety()
-    if _unified_dry_run_enabled():
+    if TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled():
+        raise SystemExit("TELEGRAM_POLLING_ONLY requires UNIFIED_DRY_RUN=1.")
+    if _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY:
         print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
         raise SystemExit(0)
     if not BOT_TOKEN:
@@ -858,7 +888,13 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold (All 9 Timeframes) is running...")
-    SafetyGate.require_polling()
+    if not TELEGRAM_POLLING_ONLY:
+        SafetyGate.require_polling()
+    else:
+        logging.warning(
+            "TELEGRAM_POLLING_ONLY enabled: Telegram polling is allowed, "
+            "while market analysis, signal generation, workers, scanner, and broadcast remain disabled."
+        )
     app.run_polling(drop_pending_updates=False)
 
 

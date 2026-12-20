@@ -185,6 +185,7 @@ def _assert_env_template_has_no_secret_values(content: str) -> None:
         "AI_SHADOW_ENABLED": {"0"},
         "GOLD_AUTO_SCANNER_ENABLED": {"0"},
         "GOLD_BROADCAST_ENABLED": {"0"},
+        "TELEGRAM_POLLING_ONLY": {"0"},
         "CTRADER_ENV": {"demo"},
         "CTRADER_READ_ONLY": {"1"},
     }
