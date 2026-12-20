@@ -177,8 +177,9 @@ def test_gemini_retry_wrapper_preserves_bounded_transient_retries(monkeypatch, m
 
 def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch):
     class _InvalidResponse(_Response):
-        def read(self):
-            return b"not-json"
+        def read(self, size=-1):
+            payload = b"not-json"
+            return payload if size < 0 else payload[:size]
 
     coordinator = ProviderCoordinator(
         min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=10,
