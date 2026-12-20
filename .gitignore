@@ -20,5 +20,5 @@ qawi_bot/otc_closes.json
 # Python artifacts
 __pycache__/
 *.py[cod]
-.venv/
-venv/
+.venv*/
+venv*/

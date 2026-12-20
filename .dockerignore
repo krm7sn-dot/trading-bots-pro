@@ -2,12 +2,14 @@
 .github
 .env
 **/.env
+.venv*
+**/.venv*
+venv*
+**/venv*
 .env.*
 **/.env.*
 .secrets.vault
 *.vault
-.venv
-venv
 __pycache__
 **/__pycache__
 *.py[cod]
