@@ -1734,6 +1734,11 @@ def test_gold_runtime_user_data_uses_configured_persistent_directory(tmp_path, m
     assert (runtime / "stickers.json").is_file()
     assert json.loads((runtime / "stickers.json").read_text(encoding="utf-8")) == {"CALL": "sticker-id"}
     assert json.loads((runtime / "subscribers.json").read_text(encoding="utf-8")) == [12345]
+    if os.name == "posix":
+        import stat
+        assert stat.S_IMODE(runtime.stat().st_mode) == 0o700
+        assert stat.S_IMODE((runtime / "stickers.json").stat().st_mode) == 0o600
+        assert stat.S_IMODE((runtime / "subscribers.json").stat().st_mode) == 0o600
 
 
 def test_forex_runtime_user_data_uses_configured_persistent_directory(tmp_path, monkeypatch):
@@ -1750,6 +1755,11 @@ def test_forex_runtime_user_data_uses_configured_persistent_directory(tmp_path, 
     assert (runtime / "stickers.json").is_file()
     assert json.loads((runtime / "stickers.json").read_text(encoding="utf-8")) == {"CALL": "sticker-id"}
     assert forex.load_otc() == {"EUR/USD": [1.1, 1.2]}
+    if os.name == "posix":
+        import stat
+        assert stat.S_IMODE(runtime.stat().st_mode) == 0o700
+        assert stat.S_IMODE((runtime / "stickers.json").stat().st_mode) == 0o600
+        assert stat.S_IMODE((runtime / "otc_closes.json").stat().st_mode) == 0o600
 
 
 def test_docker_compose_persists_runtime_user_data_in_database_volumes():
