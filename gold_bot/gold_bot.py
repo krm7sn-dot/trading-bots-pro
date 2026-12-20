@@ -57,7 +57,7 @@ BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).s
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_DIR = os.path.abspath(
-    engine_env_get("GOLD_RUNTIME_DATA_DIR", PROJECT_DIR, _ENGINE_ENV)
+    engine_env_get("GOLD_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or PROJECT_DIR
 )
 STICKERS_PATH = os.path.join(RUNTIME_DIR, "stickers.json")
 STICKERS = {}
