@@ -1693,3 +1693,29 @@ def test_evaluation_completion_checks_expiry_after_database_lock(tmp_path, monke
                 "SELECT exit_price, result FROM signals WHERE id=?", (row_id,)
             ).fetchone()
         assert row == (None, "PENDING")
+
+
+
+def test_risk_proxy_rejects_outcomes_inconsistent_with_prices(tmp_path):
+    costs = {
+        "EUR/USD": {
+            "spread_price": 0.0001,
+            "commission_bps_round_turn": 1.0,
+        }
+    }
+    for bot in ("gold_bot", "qawi_bot"):
+        risk = load(f"{bot}_risk_outcome_consistency", ROOT / bot / "risk_engine.py")
+        report = risk.calculate_daily_risk(
+            [
+                ("EUR/USD", "CALL", 1.10, 1.11, "LOSS"),
+                ("EUR/USD", "PUT", 1.10, 1.09, "LOSS"),
+                ("EUR/USD", "CALL", 1.10, 1.10, "WIN"),
+                ("EUR/USD", "CALL", 1.10, 1.09, "TIE"),
+            ],
+            costs,
+            max_drawdown_pct=5.0,
+        )
+        assert report["allowed"] is False
+        assert report["trades"] == 0
+        assert report["rejected_rows"] == 4
+        assert report["costs_complete"] is False
