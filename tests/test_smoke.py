@@ -1773,6 +1773,9 @@ def test_docker_compose_persists_runtime_user_data_in_database_volumes():
     assert "QAWI_RUNTIME_DATA_DIR: /app/qawi_bot/data/runtime" in compose
     assert "- gold-data:/app/gold_bot/data" in compose
     assert "- forex-data:/app/qawi_bot/data" in compose
+    assert "stop_grace_period: 30s" in compose
+    assert 'max-size: "10m"' in compose
+    assert 'max-file: "3"' in compose
 
 
 def test_runtime_json_writers_use_isolated_atomic_temp_files(tmp_path, monkeypatch):
