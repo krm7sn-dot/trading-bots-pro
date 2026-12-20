@@ -100,7 +100,8 @@ def run_readonly(config, symbols_requested, periods, count):
                         req.period = ProtoOATrendbarPeriod.Value(req_period)
                         req.count = int(count)
                         req.toTimestamp = int(time.time() * 1000)
-                        period_seconds = {\"M1\": 60, \"M5\": 300, \"M15\": 900, \"M30\": 1800, \"H1\": 3600, \"H4\": 14400}[req_period]\n                        req.fromTimestamp = int((time.time() - count * period_seconds * 2) * 1000)
+                        period_seconds = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400}[req_period]
+                        req.fromTimestamp = int((time.time() - count * period_seconds * 2) * 1000)
                         return send(req).addCallback(
                             lambda response: store_bars(response, req_name, req_period, req_digits)
                         )
