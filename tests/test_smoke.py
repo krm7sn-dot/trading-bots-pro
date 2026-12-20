@@ -1364,8 +1364,8 @@ def test_news_radar_cache_freshness_and_failed_feeds(monkeypatch):
                 return False
 
             def read(self, size=-1):
-            payload = b"<rss><channel></channel></rss>"
-            return payload if size < 0 else payload[:size]
+                payload = b"<rss><channel></channel></rss>"
+                return payload if size < 0 else payload[:size]
 
         module._CACHE.update(
             ts=100.0,
