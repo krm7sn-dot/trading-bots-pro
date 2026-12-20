@@ -341,7 +341,7 @@ def test_http_client_errors_do_not_open_provider_circuit(monkeypatch, status):
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 425, 429, 500, 502, 503, 504])
 def test_transient_http_errors_open_provider_circuit(monkeypatch, status):
     calls = []
 
