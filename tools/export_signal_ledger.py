@@ -23,7 +23,7 @@ def _spreadsheet_safe_value(column: str, value):
     """Neutralize formula-leading untrusted text before spreadsheet CSV use."""
     if column not in SPREADSHEET_TEXT_COLUMNS or not isinstance(value, str):
         return value
-    if value.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")) or value.startswith(("\\t", "\\r", "\\n")):
+    if value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
         return "'" + value
     return value
 
