@@ -283,8 +283,9 @@ def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
-            return b"not-json"
+        def read(self, size=-1):
+            payload = b"not-json"
+            return payload if size < 0 else payload[:size]
 
     calls = []
     coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
@@ -302,6 +303,10 @@ def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
 
     with pytest.raises(json.JSONDecodeError):
         provider_module.request_json_data("economic_calendar", request, timeout=1)
+
+    state = coordinator._state("economic_calendar")
+    assert state.cache == {}
+    assert state.cache_bytes == 0
 
     assert provider_module.request_json_data(
         "economic_calendar", request, timeout=1
