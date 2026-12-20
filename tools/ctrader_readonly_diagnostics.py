@@ -21,6 +21,32 @@ def load_env(path: str | Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+
+def protocol_error_details(payload, config=None):
+    """Return safe, structured cTrader protocol error details."""
+    def safe(value):
+        result = str(value) if value is not None else ""
+        if config is not None:
+            for secret in (config.client_secret, config.access_token, config.client_id):
+                if secret:
+                    result = result.replace(secret, "[REDACTED]")
+        return result[:500]
+
+    details = {
+        "payloadType": type(payload).__name__,
+        "errorCode": safe(getattr(payload, "errorCode", getattr(payload, "error_code", ""))),
+        "description": safe(getattr(payload, "description", "")),
+    }
+    maintenance = getattr(payload, "maintenanceEndTimestamp", None)
+    if maintenance is not None:
+        details["maintenanceEndTimestamp"] = int(maintenance)
+    return details
+
+
+def _is_protocol_error(payload, error_types):
+    return bool(error_types) and isinstance(payload, tuple(error_types))
+
+
 def run_readonly(config, symbols_requested, periods, count):
     # Import Spotware SDK only after the explicit network and environment gates.
     from ctrader_open_api import Client, Protobuf, TcpProtocol, EndPoints
@@ -31,6 +57,22 @@ def run_readonly(config, symbols_requested, periods, count):
         ProtoOAGetTrendbarsReq, ProtoOAGetTrendbarsRes,
     )
     from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod
+    import importlib
+
+    protocol_error_types = []
+    for module_name in (
+        "ctrader_open_api.messages.OpenApiMessages_pb2",
+        "ctrader_open_api.messages.OpenApiCommonMessages_pb2",
+    ):
+        try:
+            message_module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        for type_name in ("ProtoOAErrorRes", "ProtoErrorRes"):
+            error_type = getattr(message_module, type_name, None)
+            if isinstance(error_type, type) and error_type not in protocol_error_types:
+                protocol_error_types.append(error_type)
+    protocol_error_types = tuple(protocol_error_types)
     from twisted.internet import reactor, defer
 
     client = Client(EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT, TcpProtocol)
@@ -65,8 +107,13 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def app_authorized(envelope):
             payload = Protobuf.extract(envelope)
+            if _is_protocol_error(payload, protocol_error_types):
+                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
             if not isinstance(payload, ProtoOAApplicationAuthRes):
-                raise RuntimeError("Unexpected cTrader application-auth response.")
+                raise RuntimeError(json.dumps({
+                    "payloadType": type(payload).__name__,
+                    "description": "Unexpected cTrader application-auth response.",
+                }, ensure_ascii=False))
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = config.account_id
             req.accessToken = config.access_token
@@ -74,8 +121,13 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def account_authorized(envelope):
             payload = Protobuf.extract(envelope)
+            if _is_protocol_error(payload, protocol_error_types):
+                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
             if not isinstance(payload, ProtoOAAccountAuthRes):
-                raise RuntimeError("Unexpected cTrader account-auth response.")
+                raise RuntimeError(json.dumps({
+                    "payloadType": type(payload).__name__,
+                    "description": "Unexpected cTrader account-auth response.",
+                }, ensure_ascii=False))
             req = ProtoOASymbolsListReq()
             req.ctidTraderAccountId = config.account_id
             return send(req)
