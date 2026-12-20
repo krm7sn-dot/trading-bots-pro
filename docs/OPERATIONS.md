@@ -46,6 +46,10 @@ The effective path can be overridden with `GOLD_SIGNAL_DB_PATH`, `QAWI_SIGNAL_DB
 
 The signal ledger and delivery Outbox share the same database file, so backing up that SQLite database preserves both.
 
+The Docker Compose deployment also stores Gold stickers, subscriber IDs and uploaded images, plus Forex stickers and OTC close data, beneath the corresponding data/runtime directories. These paths are inside the existing named data volumes and survive container recreation. Standalone local deployments default to the traditional per-bot project directories; optional GOLD_RUNTIME_DATA_DIR and QAWI_RUNTIME_DATA_DIR settings can relocate them.
+
+SQLite's online backup API does not include these separate runtime files. Back them up separately: preserve the complete Gold runtime directory and Forex runtime directory, including the images subdirectory. In Docker Compose, back up the contents of each named data volume (or use a stopped-container volume backup procedure) so the database and runtime state are captured together. Restore the runtime directories to their configured paths before restarting the application.
+
 ## Backup
 
 Use SQLite's online backup API. It produces a consistent standalone backup and avoids copying a live database's WAL sidecars as if they were a complete database.

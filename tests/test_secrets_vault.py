@@ -64,6 +64,7 @@ def test_vault_allowlist_covers_all_supported_env_template_settings():
     supported = {
         "ZAQORA_BOT_TOKEN", "ADMIN_ID", "TD_API_KEY", "UNIFIED_DRY_RUN",
         "GOLD_SIGNAL_DB_PATH", "QAWI_SIGNAL_DB_PATH",
+        "GOLD_RUNTIME_DATA_DIR", "QAWI_RUNTIME_DATA_DIR",
         "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "GOLD_RISK_COSTS_JSON",
         "QAWI_RISK_MAX_DAILY_DRAWDOWN_PCT", "QAWI_RISK_COSTS_JSON",
         "GOLD_AI_SHADOW_ENABLED", "QAWI_AI_SHADOW_ENABLED",

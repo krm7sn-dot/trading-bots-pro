@@ -9,6 +9,8 @@ services:
       # Safe by default. Set UNIFIED_DRY_RUN=0 in the private .env only
       # after reviewing the deployment and explicitly authorizing live polling.
       UNIFIED_DRY_RUN: ${UNIFIED_DRY_RUN:-1}
+      GOLD_RUNTIME_DATA_DIR: /app/gold_bot/data/runtime
+      QAWI_RUNTIME_DATA_DIR: /app/qawi_bot/data/runtime
     volumes:
       - gold-data:/app/gold_bot/data
       - forex-data:/app/qawi_bot/data

@@ -56,11 +56,15 @@ AUTO_SCANNER_ENABLED = engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_
 BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-STICKERS_PATH = os.path.join(PROJECT_DIR, "stickers.json")
+RUNTIME_DIR = os.path.abspath(
+    engine_env_get("GOLD_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or PROJECT_DIR
+)
+STICKERS_PATH = os.path.join(RUNTIME_DIR, "stickers.json")
 STICKERS = {}
 
 def _atomic_write_json(path: str, data) -> None:
     """Write JSON through a same-directory temporary file to avoid truncation."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as stream:
@@ -111,7 +115,7 @@ def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     if "Zaqora Gold — ملخص المخاطر اليومي" not in report:
         report += format_daily_risk_report(risk, "Zaqora Gold")
     return direction, report
-SUBS_PATH = os.path.join(PROJECT_DIR, "subscribers.json")
+SUBS_PATH = os.path.join(RUNTIME_DIR, "subscribers.json")
 def load_subs() -> set:
     try:
         if not os.path.exists(SUBS_PATH):
@@ -123,6 +127,7 @@ def load_subs() -> set:
         return set()
 def save_subs(s: set) -> None:
     try:
+        os.makedirs(os.path.dirname(SUBS_PATH) or ".", exist_ok=True)
         tmp = SUBS_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(sorted(int(x) for x in s), f)
@@ -384,7 +389,7 @@ def main_menu(chat_id: int = 0):
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
     SafetyGate.require_telegram_send()
-    img_path = os.path.join(PROJECT_DIR, "images", f"{sig.lower()}.jpg")
+    img_path = os.path.join(RUNTIME_DIR, "images", f"{sig.lower()}.jpg")
     sent_media = False
     if os.path.exists(img_path):
         try:
@@ -498,9 +503,9 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _atomic_write_json(STICKERS_PATH, STICKERS)
         await msg.reply_text(f"✅ تم حفظ ملصق **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
     elif msg.photo:
-        os.makedirs(os.path.join(PROJECT_DIR, "images"), exist_ok=True)
+        os.makedirs(os.path.join(RUNTIME_DIR, "images"), exist_ok=True)
         photo_file = await msg.photo[-1].get_file()
-        save_path = os.path.join(PROJECT_DIR, "images", f"{tag.lower()}.jpg")
+        save_path = os.path.join(RUNTIME_DIR, "images", f"{tag.lower()}.jpg")
         await photo_file.download_to_drive(save_path)
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 

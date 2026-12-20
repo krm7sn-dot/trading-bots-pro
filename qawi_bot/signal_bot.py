@@ -40,9 +40,12 @@ def bg(fn, *args):
 PROJECT_DIR = Path(__file__).resolve().parent
 
 _ENGINE_ENV = current_engine_environment("forex")
+RUNTIME_DIR = Path(
+    engine_env_get("QAWI_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or str(PROJECT_DIR)
+).expanduser().resolve()
 TOKEN = engine_env_get("QAWI_BOT_TOKEN", "", _ENGINE_ENV).strip()
 TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
-STICKERS_FILE = PROJECT_DIR / "stickers.json"
+STICKERS_FILE = RUNTIME_DIR / "stickers.json"
 
 PAIRS = [
     "USD/JPY", "EUR/USD",
@@ -74,6 +77,7 @@ def load_stickers() -> dict:
 
 def _atomic_write_json(path: Path, data) -> None:
     """Write JSON atomically so interruption cannot leave a truncated file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     try:
         with tmp.open("w", encoding="utf-8") as stream:
@@ -735,7 +739,7 @@ async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 
-OTC_FILE = PROJECT_DIR / "otc_closes.json"
+OTC_FILE = RUNTIME_DIR / "otc_closes.json"
 
 def load_otc() -> dict[str, list[float]]:
     return load_otc_data(OTC_FILE)
