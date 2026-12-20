@@ -19,8 +19,9 @@ class _Response:
     def __exit__(self, *args):
         return False
 
-    def read(self):
-        return json.dumps(self.payload).encode()
+    def read(self, size=-1):
+        payload = json.dumps(self.payload).encode()
+        return payload if size < 0 else payload[:size]
 
 
 def _request(url="https://provider.invalid/data"):
@@ -176,8 +177,9 @@ def test_gemini_retry_wrapper_preserves_bounded_transient_retries(monkeypatch, m
 
 def test_provider_coordinator_does_not_trip_circuit_on_invalid_json(monkeypatch):
     class _InvalidResponse(_Response):
-        def read(self):
-            return b"not-json"
+        def read(self, size=-1):
+            payload = b"not-json"
+            return payload if size < 0 else payload[:size]
 
     coordinator = ProviderCoordinator(
         min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=10,
@@ -236,8 +238,8 @@ class _BytesResponse(_Response):
     def __init__(self, payload):
         self.payload = payload
 
-    def read(self):
-        return self.payload
+    def read(self, size=-1):
+        return self.payload if size < 0 else self.payload[:size]
 
 
 def test_public_external_provider_boundary_accepts_json_arrays_and_bytes(monkeypatch):
@@ -281,8 +283,9 @@ def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
-            return b"not-json"
+        def read(self, size=-1):
+            payload = b"not-json"
+            return payload if size < 0 else payload[:size]
 
     calls = []
     coordinator = ProviderCoordinator(min_interval=0, dedupe_ttl=10)
@@ -300,6 +303,10 @@ def test_arbitrary_json_boundary_does_not_cache_malformed_payload(monkeypatch):
 
     with pytest.raises(json.JSONDecodeError):
         provider_module.request_json_data("economic_calendar", request, timeout=1)
+
+    state = coordinator._state("economic_calendar")
+    assert state.cache == {}
+    assert state.cache_bytes == 0
 
     assert provider_module.request_json_data(
         "economic_calendar", request, timeout=1
@@ -353,3 +360,115 @@ def test_transient_http_errors_open_provider_circuit(monkeypatch, status):
     with pytest.raises(CircuitOpenError):
         coordinator.request_json("twelve_data", _request("https://provider.invalid/blocked"), timeout=1)
     assert len(calls) == 1
+
+
+def test_provider_cache_prunes_expired_entries_and_enforces_entry_and_byte_limits(monkeypatch):
+    now = [0.0]
+    calls = []
+    body = b"1234"
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _BytesResponse(body)),
+    )
+    coordinator = ProviderCoordinator(
+        min_interval=0, dedupe_ttl=10,
+        max_cache_entries=2, max_cache_bytes=8,
+        clock=lambda: now[0], sleeper=lambda delay: None,
+    )
+    for suffix in ("a", "b", "c"):
+        coordinator.request_bytes("market_news", _request(f"https://provider.invalid/{suffix}"), timeout=1)
+    state = coordinator._state("market_news")
+    assert len(state.cache) == 2
+    assert state.cache_bytes == 8
+
+    now[0] = 11.0
+    coordinator.request_bytes("market_news", _request("https://provider.invalid/d"), timeout=1)
+    assert len(state.cache) == 1
+    assert state.cache_bytes == 4
+    assert len(calls) == 4
+
+
+def test_provider_response_size_is_bounded_and_oversized_payload_is_not_cached(monkeypatch):
+    from unified_bot.provider import ProviderResponseTooLargeError
+
+    calls = []
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, dedupe_ttl=10,
+        max_response_bytes=8, max_cache_bytes=8,
+    )
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(True) or _BytesResponse(b"123456789")),
+    )
+    request = _request("https://provider.invalid/large")
+    with pytest.raises(ProviderResponseTooLargeError):
+        coordinator.request_bytes("market_news", request, timeout=1)
+    state = coordinator._state("market_news")
+    assert state.cache == {}
+    assert state.cache_bytes == 0
+    assert state.failures == 0
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(True) or _BytesResponse(b"small")),
+    )
+    assert coordinator.request_bytes("market_news", request, timeout=1) == b"small"
+    assert len(calls) == 2
+
+
+def test_provider_cache_skips_payload_larger_than_cache_budget(monkeypatch):
+    coordinator = ProviderCoordinator(
+        min_interval=0, dedupe_ttl=10, max_response_bytes=16,
+        max_cache_bytes=4,
+    )
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: _BytesResponse(b"12345"),
+    )
+    request = _request()
+    assert coordinator.request_bytes("market_news", request, timeout=1) == b"12345"
+    state = coordinator._state("market_news")
+    assert state.cache == {}
+    assert state.cache_bytes == 0
+
+
+def test_provider_cache_ttl_is_checked_after_state_lock_wait(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = [0.0]
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _BytesResponse(b"fresh")),
+    )
+    coordinator = ProviderCoordinator(
+        min_interval=0, dedupe_ttl=5,
+        clock=lambda: now[0], sleeper=lambda delay: None,
+    )
+    request = _request("https://provider.invalid/ttl-lock")
+    assert coordinator.request_bytes("market_news", request, timeout=1) == b"fresh"
+    state = coordinator._state("market_news")
+    key_ready = threading.Event()
+    original_key = coordinator._request_key
+
+    def signal_key_ready(item):
+        key = original_key(item)
+        key_ready.set()
+        return key
+
+    monkeypatch.setattr(coordinator, "_request_key", signal_key_ready)
+    state.lock.acquire()
+    released = False
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(coordinator.request_bytes, "market_news", request, timeout=1)
+            assert key_ready.wait(timeout=5)
+            now[0] = 6.0
+            state.lock.release()
+            released = True
+            assert future.result(timeout=5) == b"fresh"
+    finally:
+        if not released:
+            state.lock.release()
+    assert len(calls) == 2
