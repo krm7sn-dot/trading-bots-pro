@@ -18,7 +18,7 @@ CTRADER_ACCOUNT_ID=
 
 - CTRADER_CLIENT_ID and CTRADER_CLIENT_SECRET: cTrader Open API application credentials.
 - CTRADER_ACCESS_TOKEN: OAuth access token returned after account authorization.
-- CTRADER_REFRESH_TOKEN: retain securely for token renewal; rotate the access/refresh values when renewed.
+- CTRADER_REFRESH_TOKEN: required for automatic recovery from an expired/invalid access token. cTrader rotates both tokens on refresh.
 - CTRADER_ACCOUNT_ID: cTID trader account ID (not the broker-facing account number).
 - CTRADER_ENV is deliberately restricted to demo; CTRADER_READ_ONLY must be enabled.
 
@@ -40,9 +40,25 @@ From the repository root, with the intended .env populated:
 py -m tools.ctrader_readonly_diagnostics --live --confirm-read-only --env-file .env --symbols XAUUSD EURUSD --periods M1 M5 M15 M30 H1 H4 --count 60
 ~~~
 
-For Gold/Qawi-specific env files, use --env-file gold_bot/.env or --env-file qawi_bot/.env after placing the cTrader variables in that file. The default request includes H4 and checks for at least 20 returned bars. It prints only symbol IDs, candle counts, latest candle timestamps, latest closes, and tick-volume values; it never prints credentials or OAuth tokens.
+For Gold/Qawi-specific env files, use --env-file gold_bot/.env or --env-file qawi_bot/.env after placing the cTrader variables in that file. The default request includes H4 and checks for at least 20 returned bars. It prints symbol IDs, candle counts, latest candle timestamps, latest closes, tick volume, freshness status, and history-gap diagnostics. It never prints credentials or OAuth tokens.
 
-A successful symbol lookup does not guarantee that every broker offers the same spelling. The diagnostic resolves the actual symbol name from the authenticated IC Markets account and fails if a requested symbol is missing or ambiguous.
+### Freshness and history quality
+
+- cTrader trendbar timestamps represent the **start** of the candle interval. Freshness is evaluated against the expected interval close, with a minimum 120-second grace and a two-period age allowance.
+- Each timeframe reports `FRESH`, `STALE`, `FUTURE`, `MARKET_CLOSED`, or `INSUFFICIENT`, plus expected close, age, count deficit, and detected missing intervals.
+- `MARKET_CLOSED` is a generic weekend heuristic (Friday 21:00 UTC through Sunday 21:00 UTC), **not** a broker-specific trading-hours or holiday calendar. Treat it as an informational classification, not proof that the broker's instrument is closed. Holidays and symbol-specific sessions can require separate calendars.
+- Gaps are reported as possible missing intervals. Weekends are excluded, but broker holidays, illiquid periods, and symbols with no incoming ticks can still produce legitimate gaps. cTrader only creates trendbars when ticks arrive.
+- A successful connection or `FRESH` classification does not itself authorize a trading signal. Gold/Qawi must retain their independent provider-quality and risk gates.
+
+### Automatic OAuth token renewal
+
+If account authentication returns one of the recognized invalid/expired access-token errors and `CTRADER_REFRESH_TOKEN` is present, the diagnostic calls Spotware's documented `https://openapi.ctrader.com/apps/token` refresh endpoint over HTTPS. It then retries account authentication once using the new access token.
+
+Spotware invalidates the previous access/refresh pair when rotating tokens. The diagnostic therefore atomically updates `CTRADER_ACCESS_TOKEN` and `CTRADER_REFRESH_TOKEN` in the selected existing `--env-file` and updates the current process environment. Keep that file private and backed up securely. If the env file cannot be updated, the output reports `tokens_persisted_to_env_file: false`; manually replace both values securely before the next run. If refresh credentials are missing or rejected, the diagnostic fails closed and does not print tokens.
+
+Token renewal is only attempted after a recognized account-auth token error; it does not run on every diagnostic invocation. It does not change account ID, environment, or permissions.
+
+A successful symbol lookup does not guarantee that every broker offers the same spelling. The diagnostic resolves the actual symbol name from the authenticated account and fails if a requested symbol is missing or ambiguous.
 
 ## GitHub Actions secrets
 
@@ -59,9 +75,12 @@ The non-secret flags CTRADER_ENV=demo and CTRADER_READ_ONLY=1 belong in workflow
 ## Important limitations
 
 - cTrader's Python SDK is asynchronous (Twisted); this command runs as a separate diagnostic process and does not start either Telegram bot.
-- This first integration stage verifies cTrader connectivity and OHLCV history independently. It does not yet switch Gold/Qawi production candle routing away from Twelve Data. That routing must only be enabled after live Demo symbol/bar validation and a separate provider-fallback test pass.
-- cTrader trendbar volume is tick volume. It is labeled ctrader_tick_volume; it is not represented as exchange-traded volume.
+- This stage verifies cTrader connectivity and OHLCV history independently. It does not switch Gold/Qawi production candle routing away from Twelve Data. Provider integration requires a separate change and provider-fallback tests.
+- cTrader trendbar volume is tick volume. It is labeled `ctrader_tick_volume`; it is not represented as exchange-traded volume.
 - cTrader symbol IDs and display names are broker/account specific.
 - cTrader documents limits of 5 historical requests per second and 50 non-historical requests per second per connection. This diagnostic serializes requests.
 
-References: https://help.ctrader.com/open-api/ ; https://help.ctrader.com/open-api/account-authentication/ ; https://help.ctrader.com/open-api/symbol-data/
+References:
+- [Spotware app and account authentication](https://help.ctrader.com/open-api/account-authentication/)
+- [Spotware Open API messages](https://help.ctrader.com/open-api/messages/)
+- [Spotware Open API FAQ](https://help.ctrader.com/open-api/faq/)
