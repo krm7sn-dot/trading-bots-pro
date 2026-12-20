@@ -1,0 +1,5 @@
+services:
+  zaqora:
+    # Apply this override only after explicitly setting UNIFIED_DRY_RUN=0
+    # and approving continuous Telegram polling. Never use it for dry-run.
+    restart: unless-stopped
