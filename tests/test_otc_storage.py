@@ -69,14 +69,14 @@ def test_otc_storage_uses_isolated_temp_files_for_concurrent_writers(tmp_path):
 
 
 def test_otc_storage_cleans_temp_file_after_replace_failure(tmp_path, monkeypatch):
-    import qawi_bot.otc_storage as storage
+    from unified_bot import atomic_json
 
     path = tmp_path / "otc_closes.json"
 
     def fail_replace(_source, _target):
         raise OSError("simulated replace failure")
 
-    monkeypatch.setattr(storage.os, "replace", fail_replace)
+    monkeypatch.setattr(atomic_json.os, "replace", fail_replace)
     with pytest.raises(OSError):
         save_otc_data(path, {"EUR/USD": [1.1, 1.2]})
 
