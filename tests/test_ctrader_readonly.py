@@ -60,3 +60,45 @@ def test_validate_bars_rejects_short_duplicate_or_invalid_data():
     bad = {**sample, "high": 0.9}
     with pytest.raises(ValueError):
         validate_bars([sample, {**bad, "datetime": "2026-12-20 01:00:00"}], minimum=2)
+
+
+def test_protocol_error_details_include_type_code_description_and_redact_secrets():
+    from tools.ctrader_readonly_diagnostics import protocol_error_details
+
+    config = CTraderReadOnlyConfig(
+        client_id="client-id-secret",
+        client_secret="client-secret-value",
+        access_token="access-token-value",
+        account_id=123,
+    )
+    payload = SimpleNamespace(
+        errorCode="ACCOUNT_NOT_AUTHORIZED",
+        description="Rejected token access-token-value for client client-id-secret",
+        maintenanceEndTimestamp=1790000000000,
+    )
+    details = protocol_error_details(payload, config)
+
+    assert details["payloadType"] == "SimpleNamespace"
+    assert details["errorCode"] == "ACCOUNT_NOT_AUTHORIZED"
+    assert "[REDACTED]" in details["description"]
+    assert "access-token-value" not in str(details)
+    assert "client-id-secret" not in str(details)
+    assert "client-secret-value" not in str(details)
+    assert details["maintenanceEndTimestamp"] == 1790000000000
+
+
+def test_protocol_error_details_handles_proto_oa_account_auth_error():
+    from tools.ctrader_readonly_diagnostics import _is_protocol_error, protocol_error_details
+
+    class ProtoOAErrorRes:
+        errorCode = "INVALID_REQUEST"
+        description = "Account authorization failed"
+
+    payload = ProtoOAErrorRes()
+    assert _is_protocol_error(payload, (ProtoOAErrorRes,))
+    details = protocol_error_details(payload)
+    assert details == {
+        "payloadType": "ProtoOAErrorRes",
+        "errorCode": "INVALID_REQUEST",
+        "description": "Account authorization failed",
+    }
