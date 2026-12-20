@@ -73,5 +73,5 @@ def test_vault_allowlist_covers_all_supported_env_template_settings():
         "RISK_COSTS_JSON", "AI_SHADOW_ENABLED",
     }
     assert supported <= ALLOWED_KEYS
-    parsed = parse_env("\\n".join(f"{key}=configured" for key in supported))
+    parsed = parse_env("\n".join(f"{key}=configured" for key in supported))
     assert set(parsed) == supported
