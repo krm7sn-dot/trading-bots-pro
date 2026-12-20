@@ -17,6 +17,7 @@ from qawi_bot.forex_ultra_engine import ForexUltraEngine
 from qawi_bot import forex_news as fn
 import json
 import os
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -83,22 +84,25 @@ def load_stickers() -> dict:
     return {"CALL": "", "PUT": "", "WAIT": ""}
 
 def _atomic_write_json(path: Path, data) -> None:
-    """Write JSON atomically so interruption cannot leave a truncated file."""
+    """Write private JSON through a unique same-directory temporary file."""
     _ensure_runtime_directory()
-    tmp = path.with_name(path.name + ".tmp")
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    temporary_path = Path(temporary_name)
     try:
-        with tmp.open("w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        os.replace(temporary_path, path)
         if os.name == "posix":
             os.chmod(path, 0o600)
     finally:
         try:
-            tmp.unlink(missing_ok=True)
+            temporary_path.unlink(missing_ok=True)
         except OSError:
-            logging.warning("Could not remove temporary JSON file %s", tmp)
+            logging.warning("Could not remove temporary JSON file %s", temporary_path)
 
 def save_stickers(data: dict) -> None:
     _atomic_write_json(STICKERS_FILE, data)
