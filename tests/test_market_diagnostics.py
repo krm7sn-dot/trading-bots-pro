@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "market_diagnostics.py"
 
@@ -113,7 +115,7 @@ def test_read_only_diagnostic_response_size_is_bounded_without_leaking_url():
             payload = b"x" * (module.MAX_DIAGNOSTIC_RESPONSE_BYTES + 1)
             return payload if size < 0 else payload[:size]
 
-    with __import__("pytest").raises(module.DiagnosticError, match="size limit"):
+    with pytest.raises(module.DiagnosticError, match="size limit"):
         module._read_url(
             "https://provider.invalid/path?apikey=secret",
             opener=lambda request, timeout: Response(),
