@@ -87,6 +87,42 @@ def test_protocol_error_details_include_type_code_description_and_redact_secrets
     assert details["maintenanceEndTimestamp"] == 1790000000000
 
 
+def test_account_auth_callback_rejects_proto_oa_error_response_with_safe_details():
+    import json
+
+    from tools.ctrader_readonly_diagnostics import _validate_auth_payload
+
+    class ProtoOAAccountAuthRes:
+        pass
+
+    class ProtoOAErrorRes:
+        errorCode = "ACCOUNT_NOT_AUTHORIZED"
+        description = "Rejected access-token-value for client-id-secret"
+
+    config = CTraderReadOnlyConfig(
+        client_id="client-id-secret",
+        client_secret="client-secret-value",
+        access_token="access-token-value",
+        account_id=123,
+    )
+    with pytest.raises(RuntimeError) as exc:
+        _validate_auth_payload(
+            ProtoOAErrorRes(),
+            ProtoOAAccountAuthRes,
+            (ProtoOAErrorRes,),
+            config,
+            "account-auth",
+        )
+
+    details = json.loads(str(exc.value))
+    assert details["payloadType"] == "ProtoOAErrorRes"
+    assert details["errorCode"] == "ACCOUNT_NOT_AUTHORIZED"
+    assert "[REDACTED]" in details["description"]
+    assert "access-token-value" not in str(details)
+    assert "client-id-secret" not in str(details)
+    assert "client-secret-value" not in str(details)
+
+
 def test_protocol_error_details_handles_proto_oa_account_auth_error():
     from tools.ctrader_readonly_diagnostics import _is_protocol_error, protocol_error_details
 
