@@ -312,7 +312,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
             "timeframe": api_tf,
             "ltf": candles,
             "htf": htf_candles,
-            "htf_timeframe": api_tf if mode == "scalp" else htf_ref,
+            "htf_timeframe": "4h" if mode == "scalp" else htf_ref,
         })
     _CACHE[mode] = (now, sig, report)
     return sig, report
