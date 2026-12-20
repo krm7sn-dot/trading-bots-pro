@@ -75,3 +75,18 @@ def test_vault_allowlist_covers_all_supported_env_template_settings():
     assert supported <= ALLOWED_KEYS
     parsed = parse_env("\n".join(f"{key}=configured" for key in supported))
     assert set(parsed) == supported
+
+
+def test_git_and_docker_ignore_sqlite_database_and_sidecar_files():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    expected = {
+        "*.sqlite", "*.sqlite3", "*.db",
+        "*.sqlite-wal", "*.sqlite-shm", "*.sqlite-journal",
+        "*.sqlite3-wal", "*.sqlite3-shm", "*.sqlite3-journal",
+        "*.db-wal", "*.db-shm", "*.db-journal",
+    }
+    for filename in (".gitignore", ".dockerignore"):
+        patterns = set((root / filename).read_text(encoding="utf-8").splitlines())
+        assert expected <= patterns, (filename, expected - patterns)
