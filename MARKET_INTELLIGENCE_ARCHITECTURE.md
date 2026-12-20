@@ -34,3 +34,31 @@ Build an evidence-grounded market-analysis layer for Gold and Forex. Gemini is a
 
 ## Important limitations
 Current RSS headline collection is mostly title/keyword based and often lacks reliable publication timestamps or article body. The AI must label such evidence as limited and must not infer actual market impact from a title alone. Improve source metadata and deduplication before treating sentiment as a quantitative feature.
+
+
+## Trading methodology context (implemented)
+
+Both Gold and Forex market snapshots now attach bounded, deterministic notes from independent research lenses: price action, Dow-style structure context, ICT/SMC liquidity context, trend-following EMA alignment, and a limited Wyckoff range/volume context. Elliott-wave output is explicitly marked unavailable rather than inventing a wave count. These notes are descriptive evidence for Gemini and the user; they are not votes, entry signals, or strategy weights. Missing real volume is disclosed, not synthesized. The final technical signal and existing risk gates remain authoritative.
+
+## News and calendar handling
+
+RSS headlines remain source-labelled and timestamp-checked before entering the AI snapshot. Economic-calendar events are filtered to the currencies relevant to the instrument and bounded to the surrounding event window. Headline text is untrusted input; a headline alone cannot establish causality or a market direction. When feed freshness or candle freshness cannot be established, the AI layer must be skipped or clearly report limited evidence.
+
+
+## Five deterministic methodology lenses (expanded)
+
+- **Price action:** closed-candle rejection, breakout and follow-through context.
+- **ICT / SMC:** confirmed swing structure, candidate BOS/CHOCH, liquidity sweeps and three-candle FVG context. Candidate labels are not entry signals.
+- **Wyckoff:** bounded range location and possible Spring/Upthrust; volume confirmation is withheld unless every examined bar explicitly declares a real-volume source.
+- **Trend and momentum:** EMA alignment and bounded RSI context from closed candles.
+- **Volume Profile:** POC and approximate 70% value area only when all included bars carry explicitly identified real volume. Synthetic or unlabelled volume is rejected.
+
+All five lenses are descriptive-only and are displayed in Arabic for Gold and non-OTC Forex reports. They do not vote, change CALL/PUT/WAIT, modify the existing Gold 2.4 / Forex 2.2 thresholds, or bypass H4/D1 and risk gates.
+
+## News provenance and time handling
+
+RSS records retain publisher domain, article URL when supplied, publication/fetch timestamps, and a bounded topic label (including geopolitics, central banks, inflation, employment, commodities and FX). Cross-feed duplicates are collapsed by canonical URL or normalized title. AI snapshots label this as headline-only evidence: article bodies are not fetched, headline sentiment is not treated as fact, and a headline alone cannot establish causality. Economic events include Baghdad-local timestamps. Expired or future-inconsistent headlines remain excluded.
+
+## Safety and rollout
+
+Gemini remains disabled unless the existing AI shadow setting is explicitly enabled. Deterministic school context and cached news/calendar metadata can still be included in Arabic signal reports without a Gemini request. All network/provider access remains outside the deterministic methodology module; offline tests use fixtures. No signal thresholds, weights, sizing, stops, targets, or risk decisions are modified.

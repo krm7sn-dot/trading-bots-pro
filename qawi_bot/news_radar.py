@@ -30,6 +30,7 @@ def _parse_feed_items(xml_data, source, fetched_at):
     for item in root.findall(".//item")[:15]:
         title_el = item.find("title")
         date_el = item.find("pubDate")
+        link_el = item.find("link")
 
         if title_el is None or not title_el.text:
             continue
@@ -52,14 +53,36 @@ def _parse_feed_items(xml_data, source, fetched_at):
         if age < -300 or age > 21600:
             continue
 
-        key = title.casefold()
-        if key in seen:
+        raw_url = (link_el.text or "").strip() if link_el is not None else ""
+        source_url = ""
+        try:
+            parsed_url = urlparse(raw_url)
+            if parsed_url.scheme.lower() in {"http", "https"} and parsed_url.netloc:
+                source_url = parsed_url.geturl().split("#", 1)[0]
+        except (TypeError, ValueError):
+            source_url = ""
+        normalized_title = " ".join(
+            "".join(ch.lower() if ch.isalnum() else " " for ch in title).split()
+        )
+        key = source_url or normalized_title
+        if not key or key in seen:
             continue
         seen.add(key)
-
+        lowered = title.casefold()
+        topic = (
+            "geopolitics" if any(word in lowered for word in ("war", "strike", "attack", "missile", "sanction", "tariff", "hormuz", "red sea"))
+            else "central_bank" if any(word in lowered for word in ("fed", "fomc", "powell", "ecb", "boj", "central bank"))
+            else "inflation" if any(word in lowered for word in ("cpi", "inflation", "pce"))
+            else "employment" if any(word in lowered for word in ("nfp", "payroll", "employment", "jobs"))
+            else "commodities" if any(word in lowered for word in ("gold", "bullion", "xau", "oil", "crude", "brent"))
+            else "markets"
+        )
         output.append({
             "title": title,
             "source": str(source)[:120],
+            "url": source_url or None,
+            "topic": topic,
+            "evidence_type": "headline_only",
             "published_at": published_at,
             "fetched_at": fetched_at,
         })
@@ -101,7 +124,9 @@ def get_live_market_news() -> str:
             records = _parse_feed_items(xml_data, source, fetched_at)
 
             for record in records:
-                key = record["title"].casefold()
+                key = record.get("url") or " ".join(
+                    "".join(ch.lower() if ch.isalnum() else " " for ch in record["title"]).split()
+                )
                 if key not in seen:
                     seen.add(key)
                     matched.append(record)

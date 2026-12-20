@@ -341,10 +341,15 @@ def _run_gold_market_ai(mode, signal, report, context):
             headlines=headlines,
             calendar_events=events,
         )
+        if not isinstance(snapshot, dict):
+            return None
         analysis_tf = context.get("timeframe", mode)
-        return analyze_market_with_gemini(
-            "XAU/USD", analysis_tf, signal, snapshot
-        )
+        analysis = analyze_market_with_gemini("XAU/USD", analysis_tf, signal, snapshot)
+        result = dict(analysis) if isinstance(analysis, dict) else {}
+        result["trading_methodologies"] = snapshot.get("trading_methodologies", {})
+        result["news_headlines"] = snapshot.get("news_headlines", [])
+        result["economic_events"] = snapshot.get("economic_events", [])
+        return result if any(result.values()) else None
     except Exception as exc:
         logging.warning("Gold shadow market analysis unavailable (%s)", type(exc).__name__)
         return None
@@ -353,16 +358,59 @@ def _run_gold_market_ai(mode, signal, report, context):
 def _append_gold_ai_report(report, analysis):
     if not isinstance(analysis, dict):
         return report
-    return (
-        report
-        + "\n\n🧠 **تحليل AI (مراقبة فقط)**"
-        + f"\n• حالة السوق: {analysis['market_regime']}"
-        + f"\n• الميل: {analysis['directional_bias']}"
-        + f"\n• تقييم الإشارة: {analysis['signal_assessment']}"
-        + f"\n• الثقة التحليلية: {analysis['confidence']}% (ليست احتمال ربح)"
-        + f"\n• مخاطر الأحداث: {analysis['event_risk']}"
-        + f"\n• الملخص: {analysis['summary']}"
-    )
+    lines = []
+    if "market_regime" in analysis:
+        lines.extend([
+            "🧠 تحليل Gemini — وضع المراقبة فقط",
+            f"• حالة السوق: {analysis.get('market_regime', 'unclear')}",
+            f"• الميل التحليلي: {analysis.get('directional_bias', 'neutral')}",
+            f"• تقييم الإشارة الحالية: {analysis.get('signal_assessment', 'uncertain')}",
+            f"• الثقة التحليلية: {analysis.get('confidence', 0)}% (ليست احتمال ربح)",
+            f"• مخاطر الأحداث: {analysis.get('event_risk', 'unknown')}",
+            f"• الملخص: {analysis.get('summary', '')}",
+        ])
+    methodology = analysis.get("trading_methodologies", {})
+    methods = methodology.get("methods", {}) if isinstance(methodology, dict) else {}
+    labels = {
+        "price_action": "حركة السعر", "ict_smc": "ICT / SMC",
+        "wyckoff": "وايكوف", "trend_momentum": "الاتجاه والزخم",
+        "volume_profile": "ملف الحجم",
+    }
+    if isinstance(methods, dict) and methods:
+        lines.extend(["", "📚 المدارس التحليلية الخمس — قراءة وصفية"])
+        for key, label in labels.items():
+            value = methods.get(key)
+            if isinstance(value, str) and value:
+                lines.append(f"• {label}: {value}")
+        disclaimer = methodology.get("disclaimer")
+        if isinstance(disclaimer, str) and disclaimer:
+            lines.append(f"تنبيه: {disclaimer}")
+    headlines = analysis.get("news_headlines", [])
+    if isinstance(headlines, list) and headlines:
+        lines.extend(["", "📰 الأخبار الحديثة (عناوين فقط)"])
+        for item in headlines[:3]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "")[:180]
+            source = str(item.get("source") or "مصدر غير محدد")[:80]
+            age = item.get("age_seconds")
+            age_text = f" — قبل {max(0, int(age)) // 60} دقيقة" if isinstance(age, (int, float)) else ""
+            topic = str(item.get("topic") or "markets")[:24]
+            published = str(item.get("published_at_baghdad") or "")[:25]
+            time_text = f" — بغداد {published}" if published else ""
+            lines.append(f"• {title} [{source} | {topic}]{age_text}{time_text}")
+    events = analysis.get("economic_events", [])
+    if isinstance(events, list) and events:
+        lines.extend(["", "🗓️ التقويم الاقتصادي — توقيت بغداد"])
+        for item in events[:3]:
+            if isinstance(item, dict):
+                lines.append(
+                    f"• {item.get('currency', '')} | {item.get('impact', '')} | "
+                    f"{item.get('title', '')[:100]} | {item.get('timestamp_baghdad', '')}"
+                )
+    return report if not lines else report + "\n\n" + "\n".join(lines)
+
+
 
 
 def main_menu(chat_id: int = 0):

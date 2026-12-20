@@ -290,3 +290,55 @@ def test_validator_rejects_empty_or_whitespace_text_fields():
             for invalid in ([], ["x"], {}, {"x": 1}, None, 1, True):
                 bad = dict(good, **{field: invalid})
                 assert module.validate_gemini_analysis(bad) is None, (folder, field, invalid)
+
+
+
+def test_news_provenance_deduplicates_canonical_urls_and_titles():
+    module = load_module("gold_bot")
+    now = 1797616800
+    records = [
+        {
+            "title": "Fed signals a possible rate pause",
+            "source": "cnbc.com",
+            "url": "https://example.com/fed-story?utm_source=rss",
+            "published_at": now - 60,
+            "fetched_at": now - 10,
+        },
+        {
+            "title": "Fed signals a possible rate pause",
+            "source": "fxstreet.com",
+            "url": "https://example.com/fed-story?utm_medium=feed",
+            "published_at": now - 60,
+            "fetched_at": now - 10,
+        },
+        {
+            "title": "Fed signals a possible rate pause",
+            "source": "another-source.example",
+            "url": "https://example.net/duplicate-headline",
+            "published_at": now - 60,
+            "fetched_at": now - 10,
+        },
+    ]
+    result = module._normalize_headlines(records, now)
+    assert len(result) == 1
+    assert result[0]["topic"] == "central_bank"
+    assert result[0]["evidence_type"] == "headline_only"
+    assert result[0]["market_impact_verified"] is False
+    assert result[0]["source_url"] == "https://example.com/fed-story"
+    assert result[0]["published_at_baghdad"].endswith("+03:00")
+
+
+def test_economic_events_include_baghdad_time_and_currency_filter():
+    module = load_module("qawi_bot")
+    now = 1797616800
+    result = module._normalize_events(
+        [
+            {"title": "US CPI", "country": "USD", "impact": "High", "ts": now + 3600},
+            {"title": "JPY wages", "country": "JPY", "impact": "High", "ts": now + 3600},
+        ],
+        {"USD", "EUR"},
+        now,
+    )
+    assert len(result) == 1
+    assert result[0]["timestamp_baghdad"].endswith("+03:00")
+    assert result[0]["currency"] == "USD"
