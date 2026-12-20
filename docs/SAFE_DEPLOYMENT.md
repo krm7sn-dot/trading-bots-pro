@@ -19,7 +19,7 @@ Set `UNIFIED_DRY_RUN=0` only when a live Telegram polling session has been separ
 
 ## Docker
 
-The image uses Python 3.12, installs the Python requirements and the Tesseract OCR system package used by Forex image-pair detection, runs as an unprivileged user, and defaults to `UNIFIED_DRY_RUN=1`. The Compose file uses a private `.env` file and separate named volumes for Gold and Forex SQLite plus runtime user data.
+The image uses Python 3.12, installs the Python requirements and the Tesseract OCR system package used by Forex image-pair detection, runs as an unprivileged user, and defaults to `UNIFIED_DRY_RUN=1`. The Compose file uses a private `.env` file and separate named volumes for Gold and Forex SQLite plus runtime user data. Container logs rotate at 10 MiB with three retained files, and Docker allows 30 seconds for graceful shutdown.
 
 1. Copy `.env.example` to `.env` and populate required values privately.
 2. Keep `UNIFIED_DRY_RUN=1` for a configuration-only container check.
