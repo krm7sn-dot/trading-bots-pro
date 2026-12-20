@@ -968,6 +968,9 @@ async def post_shutdown(app) -> None:
         shutdown_tracker()
 
 def main() -> None:
+    # Standalone entrypoints must use the same dotenv snapshot as their engine
+    # configuration for both the dry-run decision and all provider gates.
+    SafetyGate.configure_environment(_ENGINE_ENV)
     if _unified_dry_run_enabled():
         print("UNIFIED_DRY_RUN enabled: Forex polling and workers were not started.")
         return
