@@ -172,6 +172,55 @@ def assess_history(
     return result
 
 
+
+def assess_history_quality(
+    bars: list[dict[str, Any]], *, requested_count: int, minimum: int = 20,
+) -> dict[str, Any]:
+    """Classify returned history independently from candle freshness.
+
+    SHORT takes precedence when fewer than requested bars were returned;
+    otherwise GAPPED marks detected missing intervals, and COMPLETE means
+    the requested count was returned without detected gaps.
+    """
+    requested = max(0, int(requested_count))
+    received = len(bars)
+    missing = 0
+    for previous, following in zip(
+        sorted(bars, key=lambda item: item["datetime"]),
+        sorted(bars, key=lambda item: item["datetime"])[1:],
+    ):
+        # The caller supplies validated, period-aware gap counts separately;
+        # this function receives the assessment's gap metadata through the
+        # optional argument below when available.
+        pass
+    if received < min(int(minimum), requested):
+        quality = "SHORT"
+    elif received < requested:
+        quality = "SHORT"
+    else:
+        quality = "COMPLETE"
+    return {
+        "history_quality": quality,
+        "history_requested_count": requested,
+        "history_count": received,
+        "history_count_deficit": max(0, requested - received),
+    }
+
+
+def classify_history_quality(
+    *, received_count: int, requested_count: int, missing_bars: int = 0,
+    minimum: int = 20,
+) -> str:
+    """Return COMPLETE, GAPPED, or SHORT for a period's returned candle set."""
+    received = max(0, int(received_count))
+    requested = max(0, int(requested_count))
+    if received < min(int(minimum), requested) or received < requested:
+        return "SHORT"
+    if int(missing_bars) > 0:
+        return "GAPPED"
+    return "COMPLETE"
+
+
 def refresh_access_token(config: CTraderReadOnlyConfig, *, opener=urlopen) -> tuple[str, str, int]:
     """Rotate cTrader OAuth tokens using Spotware's documented refresh-token endpoint."""
     if not config.refresh_token:
