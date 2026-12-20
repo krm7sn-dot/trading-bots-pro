@@ -688,7 +688,8 @@ def test_qawi_analyzer_rejects_invalid_candles():
     }
 
     instance = analyzer.MegaMarketAnalyzer([valid], [valid])
-    assert instance.ltf["volume"][0] > 0
+    assert instance.ltf["volume"][0] == 0
+    assert instance.ltf_has_real_vol is False
 
     invalid = [
         [],
@@ -719,7 +720,8 @@ def test_gold_analyzer_rejects_invalid_candles():
     }
 
     instance = analyzer.MegaMarketAnalyzer([valid], [valid])
-    assert instance.ltf["volume"][0] > 0
+    assert instance.ltf["volume"][0] == 0
+    assert instance.ltf_has_real_vol is False
 
     invalid = [
         [],
