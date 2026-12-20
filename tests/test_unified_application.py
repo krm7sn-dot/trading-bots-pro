@@ -718,6 +718,7 @@ def test_standalone_engines_configure_safety_from_dotenv_snapshot(monkeypatch):
     from gold_bot import gold_bot as gold
     from qawi_bot import signal_bot as forex
 
+    monkeypatch.setattr(gold.SafetyGate, "_default_environment", None)
     for module in (gold, forex):
         snapshot = {"UNIFIED_DRY_RUN": "0"}
         monkeypatch.setattr(module, "_ENGINE_ENV", snapshot)
