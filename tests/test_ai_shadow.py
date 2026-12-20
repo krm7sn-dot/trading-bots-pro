@@ -318,5 +318,8 @@ def test_forex_market_ai_uses_qawi_setting_in_unified_mode(monkeypatch):
         {"timeframe": "5min", "ltf": [], "htf": [], "htf_timeframe": "4h"},
     )
 
-    assert result == {"signal_assessment": "supports"}
+    assert result["signal_assessment"] == "supports"
+    assert result["trading_methodologies"] == {}
+    assert result["news_headlines"] == []
+    assert result["economic_events"] == []
     assert calls["analyze"][0:3] == ("EUR/USD", "5min", "CALL")
