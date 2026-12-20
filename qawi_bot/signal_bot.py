@@ -344,7 +344,9 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
     if api_interval is None:
         return "WAIT", f"فريم غير مدعوم: {timeframe}"
     cache_key = (pair, timeframe)
-    is_scalp = False
+    # Scalping is restricted to the two short execution frames. H4 confirmation
+    # remains mandatory below for every Forex signal, including scalping.
+    is_scalp = api_interval in {"1min", "5min"}
     ttl = 10 if is_scalp else CACHE_SECONDS
     now = time.monotonic()
     if cache_key in _CACHE and (now - _CACHE[cache_key][0]) < ttl:
@@ -372,19 +374,38 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
     if not fresh:
         return "WAIT", "⛔ Zaqora FX: " + freshness_reason
     last_closed = candles_ltf[-2]
-    candles_h4 = []
+
+    # H4 is a hard prerequisite for both standard Forex and scalping signals.
+    candles_h4 = _fetch_h4_candles(pair, now)
+    if not candles_h4:
+        return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
+    fresh, freshness_reason = check_candle_freshness(candles_h4, "4h")
+    if not fresh:
+        return "WAIT", "⛔ Zaqora FX: " + freshness_reason
+    if fn.is_pair_in_news_danger(pair, 20):
+        return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
+
     if is_scalp:
-        analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_ltf)
+        analyzer = MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_h4)
+        h4_bias, h4_reason = analyzer.analyze_h4_trend()
         ultra = analyzer.generate_scalping_signal()
+        scalp_direction = ultra.get("signal", "WAIT")
+        h4_aligned = (
+            (scalp_direction == "CALL" and h4_bias.startswith("BULLISH"))
+            or (scalp_direction == "PUT" and h4_bias.startswith("BEARISH"))
+        )
+        if scalp_direction in ("CALL", "PUT") and not h4_aligned:
+            ultra = {
+                "signal": "WAIT",
+                "confidence": 0,
+                "reasons": [
+                    "⛔ تم إلغاء السكالبينغ: اتجاه H4 غير مؤكد أو معاكس.",
+                    h4_reason,
+                ],
+            }
+        elif scalp_direction in ("CALL", "PUT"):
+            ultra.setdefault("reasons", []).append(f"تأكيد H4: {h4_reason}")
     else:
-        candles_h4 = _fetch_h4_candles(pair, now)
-        if not candles_h4:
-            return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
-        fresh, freshness_reason = check_candle_freshness(candles_h4, "4h")
-        if not fresh:
-            return "WAIT", "⛔ Zaqora FX: " + freshness_reason
-        if fn.is_pair_in_news_danger(pair, 20):
-            return "WAIT", "⚠️ حظر تداول تلقائي بسبب خبر اقتصادي قوي على الزوج"
         ultra = ForexUltraEngine(candles_ltf, candles_h4).evaluate_forex()
 
     direction = ultra.get("signal", "WAIT")

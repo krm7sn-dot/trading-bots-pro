@@ -664,6 +664,25 @@ def test_forex_calendar_normalizes_rows_but_rejects_malformed_cache(tmp_path, mo
     ]
 
 
+def test_qawi_scalping_is_dynamic_and_requires_aligned_fresh_h4():
+    source = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
+    start = source.index("def get_signal(")
+    end = source.index("\nPAIR_LABELS =", start)
+    signal_flow = source[start:end]
+
+    assert 'is_scalp = api_interval in {"1min", "5min"}' in signal_flow
+    assert "is_scalp = False" not in signal_flow
+    h4_fetch = signal_flow.index("candles_h4 = _fetch_h4_candles(pair, now)")
+    h4_freshness = signal_flow.index('check_candle_freshness(candles_h4, "4h")')
+    scalp_branch = signal_flow.index("if is_scalp:")
+    assert h4_fetch < h4_freshness < scalp_branch
+    assert "MegaMarketAnalyzer(candles_ltf=candles_ltf, candles_h4=candles_h4)" in signal_flow
+    assert "analyzer.analyze_h4_trend()" in signal_flow
+    assert 'h4_bias.startswith("BULLISH")' in signal_flow
+    assert 'h4_bias.startswith("BEARISH")' in signal_flow
+    assert "candles_h4=candles_ltf" not in signal_flow
+
+
 def test_qawi_close_only_otc_input_is_not_misreported_as_a_market_signal():
     source = (ROOT / "qawi_bot" / "signal_bot.py").read_text(encoding="utf-8")
     start = source.index("    current = OTC_MANUAL.get(pair, [])", source.index("async def receive_otc_closes"))
