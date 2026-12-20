@@ -27,6 +27,10 @@ class DiagnosticError(RuntimeError):
     """Safe-to-display diagnostic error without request URLs or credentials."""
 
 
+class ProviderRateLimitError(DiagnosticError):
+    """A read-only provider explicitly rejected the request due to rate limiting."""
+
+
 def load_env_file(path: str | Path) -> None:
     """Load simple KEY=VALUE entries without overriding existing environment."""
     env_path = Path(path).expanduser()
@@ -46,7 +50,7 @@ def load_env_file(path: str | Path) -> None:
             os.environ.setdefault(key, value.strip().strip('"').strip("'"))
 
 
-def _read_url(url: str, *, opener=None, timeout: int = 10) -> bytes:
+def _read_url(url: str, *, provider: str = "Read-only provider", opener=None, timeout: int = 10) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     open_url = opener or urllib.request.urlopen
     try:
@@ -55,9 +59,14 @@ def _read_url(url: str, *, opener=None, timeout: int = 10) -> bytes:
         if len(payload) > MAX_DIAGNOSTIC_RESPONSE_BYTES:
             raise DiagnosticError("Read-only data response exceeded the configured size limit.")
         return payload
+    except urllib.error.HTTPError as exc:
+        # HTTPError URLs may contain credentials; expose only provider and status.
+        if exc.code == 429:
+            raise ProviderRateLimitError(f"{provider} rate limited the request (HTTP 429).") from exc
+        raise DiagnosticError(f"{provider} returned HTTP {exc.code}.") from exc
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
         # Do not include exception text: it can contain the API URL and key.
-        raise DiagnosticError("Read-only data request failed; check connectivity/provider status.") from exc
+        raise DiagnosticError(f"{provider} request failed; check connectivity/provider status.") from exc
 
 
 def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> list[dict]:
@@ -70,7 +79,7 @@ def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> l
         "apikey": api_key,
         "timezone": "Asia/Baghdad",
     })
-    raw = _read_url("https://api.twelvedata.com/time_series?" + query, opener=opener)
+    raw = _read_url("https://api.twelvedata.com/time_series?" + query, provider="Twelve Data", opener=opener)
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -100,7 +109,7 @@ def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> l
 
 
 def fetch_calendar(*, opener=None) -> list[dict]:
-    raw = _read_url(CALENDAR_URL, opener=opener)
+    raw = _read_url(CALENDAR_URL, provider="Economic calendar", opener=opener)
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -140,7 +149,7 @@ def fetch_headlines(symbol: str, *, opener=None, now_ts: float | None = None) ->
         "q": f'"{symbol}" when:6h',
         "hl": "en-US", "gl": "US", "ceid": "US:en",
     })
-    raw = _read_url(NEWS_URL + query, opener=opener)
+    raw = _read_url(NEWS_URL + query, provider="Google News", opener=opener)
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -188,7 +197,14 @@ def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=Non
     now = dt.datetime.now(dt.timezone.utc).timestamp()
     lower = fetch_candles(symbol, timeframe, api_key, opener=opener)
     higher = fetch_candles(symbol, "4h", api_key, opener=opener)
-    calendar = fetch_calendar(opener=opener)
+    try:
+        calendar = fetch_calendar(opener=opener)
+        calendar_status = "ok"
+    except ProviderRateLimitError:
+        # Diagnostics may still report candle/news health, but missing calendar
+        # data remains explicitly unknown and is never treated as no event risk.
+        calendar = []
+        calendar_status = "rate_limited"
     headlines = fetch_headlines(symbol, opener=opener, now_ts=now)
     validator = _load_market_intelligence()
     snapshot = validator.build_market_snapshot(
@@ -203,7 +219,8 @@ def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=Non
         "mode": "live_read_only",
         "symbol": symbol,
         "timeframe": timeframe,
-        "status": "ok",
+        "status": "ok" if calendar_status == "ok" else "degraded",
+        "calendar_status": calendar_status,
         "ltf_closed_bars": snapshot["data_quality"]["ltf_closed_bars"],
         "htf_closed_bars": snapshot["data_quality"]["htf_closed_bars"],
         "fresh_headlines": snapshot["data_quality"]["fresh_headline_count"],
@@ -245,7 +262,7 @@ def main(argv=None) -> int:
             raise DiagnosticError("Twelve Data key is not configured; no key value is displayed.")
         result = run_live_diagnostic(args.symbol, args.timeframe, api_key)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        return 0 if result["status"] == "ok" else 2
     except DiagnosticError as exc:
         print(json.dumps({"status": "failed", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
