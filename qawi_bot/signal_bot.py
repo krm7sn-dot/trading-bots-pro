@@ -934,6 +934,10 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 
+def _configure_standalone_safety() -> None:
+    SafetyGate.configure_environment(_ENGINE_ENV)
+
+
 def _unified_dry_run_enabled() -> bool:
     return SafetyGate.dry_run_enabled()
 
@@ -968,6 +972,9 @@ async def post_shutdown(app) -> None:
         shutdown_tracker()
 
 def main() -> None:
+    # Standalone entrypoints must use the same dotenv snapshot as their engine
+    # configuration for both the dry-run decision and all provider gates.
+    _configure_standalone_safety()
     if _unified_dry_run_enabled():
         print("UNIFIED_DRY_RUN enabled: Forex polling and workers were not started.")
         return
