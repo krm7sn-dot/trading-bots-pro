@@ -1,9 +1,10 @@
-"""Validated, atomic persistence for manually supplied OTC closes."""
+"""Validated, crash-safe persistence for manually supplied OTC closes."""
 from __future__ import annotations
 
 import json
 import math
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -13,8 +14,10 @@ def load_otc_data(path: str | Path) -> dict[str, list[float]]:
         return {}
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("OTC storage is unreadable; preserve the file and inspect it before continuing.") from exc
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            "OTC storage is unreadable; preserve the file and inspect it before continuing."
+        ) from exc
     if not isinstance(raw, dict):
         raise ValueError("OTC storage must contain a JSON object.")
 
@@ -53,15 +56,27 @@ def save_otc_data(path: str | Path, data: dict[str, list[float]]) -> None:
 
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.name + ".tmp")
+    temporary_name: str | None = None
     try:
-        with temporary.open("w", encoding="utf-8") as stream:
+        # A unique same-directory temporary file prevents concurrent writers
+        # from truncating or replacing one another's staging file.
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary_name = stream.name
             json.dump(normalized, stream, ensure_ascii=False, separators=(",", ":"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
+        os.replace(temporary_name, target)
+        temporary_name = None
     finally:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if temporary_name is not None:
+            try:
+                Path(temporary_name).unlink(missing_ok=True)
+            except OSError:
+                pass
