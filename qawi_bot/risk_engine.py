@@ -137,6 +137,20 @@ def calculate_daily_risk(
             rejected_rows += 1
             continue
 
+        # Stored outcomes must agree with direction and prices. Reject
+        # inconsistent ledger rows instead of letting them improve the risk proxy.
+        expected_result = (
+            "TIE" if exit_price == entry
+            else "WIN" if (
+                (direction == "CALL" and exit_price > entry)
+                or (direction == "PUT" and exit_price < entry)
+            )
+            else "LOSS"
+        )
+        if result != expected_result:
+            rejected_rows += 1
+            continue
+
         cfg = costs.get(symbol) if isinstance(costs, dict) else None
         if not isinstance(cfg, dict):
             unpriced.add(str(symbol))
