@@ -218,7 +218,12 @@ def test_overwrite_does_not_follow_output_symlink(tmp_path):
     target = tmp_path / "target.json"
     target.write_text("keep", encoding="utf-8")
     output = tmp_path / "report.json"
-    output.symlink_to(target)
+    try:
+        output.symlink_to(target)
+    except (NotImplementedError, OSError) as exc:
+        if isinstance(exc, OSError) and getattr(exc, "winerror", None) not in {None, 1314, 5}:
+            raise
+        pytest.skip(f"symlink creation is unavailable: {exc}")
     write_report({"overall": {}}, output, overwrite=True)
     assert target.read_text(encoding="utf-8") == "keep"
     assert json.loads(output.read_text(encoding="utf-8")) == {"overall": {}}
@@ -229,7 +234,12 @@ def test_output_collision_rejects_symlinked_parent(tmp_path):
     db.parent.mkdir()
     _ledger(db)
     alias = tmp_path / "alias"
-    alias.symlink_to(db.parent, target_is_directory=True)
+    try:
+        alias.symlink_to(db.parent, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        if isinstance(exc, OSError) and getattr(exc, "winerror", None) not in {None, 1314, 5}:
+            raise
+        pytest.skip(f"directory symlink creation is unavailable: {exc}")
     with pytest.raises(ValueError, match="differ"):
         write_report(
             {"overall": {}},
