@@ -21,6 +21,32 @@ def load_env(path: str | Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+
+def protocol_error_details(payload, config=None):
+    """Return safe, structured cTrader protocol error details."""
+    def safe(value):
+        result = str(value) if value is not None else ""
+        if config is not None:
+            for secret in (config.client_secret, config.access_token, config.client_id):
+                if secret:
+                    result = result.replace(secret, "[REDACTED]")
+        return result[:500]
+
+    details = {
+        "payloadType": type(payload).__name__,
+        "errorCode": safe(getattr(payload, "errorCode", getattr(payload, "error_code", ""))),
+        "description": safe(getattr(payload, "description", "")),
+    }
+    maintenance = getattr(payload, "maintenanceEndTimestamp", None)
+    if maintenance is not None:
+        details["maintenanceEndTimestamp"] = int(maintenance)
+    return details
+
+
+def _is_protocol_error(payload, error_types):
+    return bool(error_types) and isinstance(payload, tuple(error_types))
+
+
 def run_readonly(config, symbols_requested, periods, count):
     # Import Spotware SDK only after the explicit network and environment gates.
     from ctrader_open_api import Client, Protobuf, TcpProtocol, EndPoints
@@ -30,7 +56,7 @@ def run_readonly(config, symbols_requested, periods, count):
         ProtoOASymbolsListReq, ProtoOASymbolsListRes,
         ProtoOAGetTrendbarsReq, ProtoOAGetTrendbarsRes,
     )
-    from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod
+    from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATrendbarPeriod\n    protocol_error_types = tuple(t for t in (ProtoOAErrorRes, ProtoErrorRes) if t is not None)
     from twisted.internet import reactor, defer
 
     client = Client(EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT, TcpProtocol)
