@@ -1770,3 +1770,29 @@ def test_docker_compose_persists_runtime_user_data_in_database_volumes():
     assert "QAWI_RUNTIME_DATA_DIR: /app/qawi_bot/data/runtime" in compose
     assert "- gold-data:/app/gold_bot/data" in compose
     assert "- forex-data:/app/qawi_bot/data" in compose
+
+
+def test_runtime_json_writers_use_isolated_atomic_temp_files(tmp_path, monkeypatch):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from gold_bot import gold_bot as gold
+    from qawi_bot import signal_bot as forex
+
+    for module, runtime in ((gold, tmp_path / "gold"), (forex, tmp_path / "forex")):
+        runtime.mkdir(parents=True, exist_ok=True)
+        if module is gold:
+            monkeypatch.setattr(module, "RUNTIME_DIR", str(runtime))
+            target = str(runtime / "stickers.json")
+        else:
+            monkeypatch.setattr(module, "RUNTIME_DIR", runtime)
+            target = runtime / "stickers.json"
+
+        def write(index):
+            module._atomic_write_json(target, {"index": index})
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(write, range(32)))
+
+        target_path = runtime / "stickers.json"
+        assert json.loads(target_path.read_text(encoding="utf-8"))["index"] in range(32)
+        assert list(runtime.glob(".stickers.json.*.tmp")) == []
