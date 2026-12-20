@@ -8,7 +8,7 @@ This runbook applies to the standalone Gold and Qawi Forex Telegram applications
 - Keep `GOLD_AUTO_SCANNER_ENABLED=0` and `GOLD_BROADCAST_ENABLED=0` until the scanner and subscriber list have been reviewed separately.
 - Directional signals fail closed when required risk costs are missing or invalid. The templates intentionally leave risk-cost settings empty; do not copy guessed costs into production.
 - For every required symbol, configure the correct `spread_price` and `commission_bps_round_turn` from the actual broker/account terms. Gold requires XAU/USD; Forex requires every supported symbol used by its risk gate.
-- CI success verifies code and mocked behavior on Python 3.10–3.14 (3.13 included). It does not prove Telegram credentials, provider connectivity, market-data quality, or live execution.
+- CI success verifies dependency consistency, compiles all Python sources, and runs mocked tests on Python 3.10–3.14 (3.13 included). It does not prove Telegram credentials, provider connectivity, market-data quality, or live execution.
 
 Do not change `UNIFIED_DRY_RUN` to `0` until configuration, risk costs, backup/restore, and private-chat smoke checks are complete and an operator has explicitly approved live Telegram connectivity.
 
