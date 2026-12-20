@@ -84,3 +84,27 @@ def test_export_validates_time_range(tmp_path):
 
     with pytest.raises(ValueError, match="later"):
         export_signal_ledger(db, output, since=200, until=100)
+
+
+
+def test_export_neutralizes_formula_leading_text_cells(tmp_path):
+    db = tmp_path / "signals.sqlite3"
+    output = tmp_path / "ledger.csv"
+    _make_ledger(db)
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "UPDATE signal_events SET reason=? WHERE event_id=1",
+            ("=HYPERLINK('https://attacker.invalid','open')",),
+        )
+        connection.execute(
+            "UPDATE signal_events SET reason=? WHERE event_id=2",
+            ("  @SUM(1+1)",),
+        )
+
+    assert export_signal_ledger(db, output) == 3
+    with output.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["reason"].startswith("'=HYPERLINK(")
+    assert rows[1]["reason"].startswith("'  @SUM(")
+    # Numeric columns remain numeric text, not apostrophe-prefixed strings.
+    assert rows[0]["entry_price"] == "2000.5"

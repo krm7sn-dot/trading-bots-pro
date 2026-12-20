@@ -87,6 +87,7 @@ py -m tools.export_signal_ledger --db "gold_bot/data/signals.sqlite3" --output "
 For Forex, use the Qawi database path and the bot name recorded in its signal events. The optional `--since` and `--until` filters are UTC epoch seconds; since is inclusive and until is exclusive. Use `--overwrite` only when replacing an existing export intentionally.
 
 The exporter opens SQLite in read-only mode, orders events by event time and event ID, and exports recorded/evaluated event rows. The CSV is raw signal history, not an execution/fill ledger, a backtest, or proof of profitability. Store exports outside Git and protect them as operational data.
+- Text cells beginning with spreadsheet formula characters are prefixed with an apostrophe during CSV export to reduce formula-injection risk when opening the file in spreadsheet software.
 
 ## Restore procedure
 

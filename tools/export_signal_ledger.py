@@ -14,6 +14,20 @@ from pathlib import Path
 from typing import Iterable
 
 
+SPREADSHEET_TEXT_COLUMNS = frozenset({
+    "event_type", "bot", "symbol", "tf", "direction", "result", "reason",
+})
+
+
+def _spreadsheet_safe_value(column: str, value):
+    """Neutralize formula-leading untrusted text before spreadsheet CSV use."""
+    if column not in SPREADSHEET_TEXT_COLUMNS or not isinstance(value, str):
+        return value
+    if value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
 EVENT_COLUMNS = (
     "event_id", "signal_id", "event_type", "event_ts", "quote_ts",
     "decision_ts", "bot", "symbol", "tf", "direction", "entry_price",
@@ -96,7 +110,10 @@ def export_signal_ledger(
                 writer = csv.DictWriter(handle, fieldnames=EVENT_COLUMNS)
                 writer.writeheader()
                 for row in cursor:
-                    writer.writerow({column: row[column] for column in EVENT_COLUMNS})
+                    writer.writerow({
+                        column: _spreadsheet_safe_value(column, row[column])
+                        for column in EVENT_COLUMNS
+                    })
                     count += 1
 
         if output.exists() and not overwrite:
