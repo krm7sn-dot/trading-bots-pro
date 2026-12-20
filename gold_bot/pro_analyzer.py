@@ -57,8 +57,6 @@ class MegaMarketAnalyzer:
             rows.append((*row, volume))
         data = np.asarray(rows, dtype=float)
         o, h, l, c, v = data.T
-        if np.sum(v) == 0:
-            v = (h - l) * 10000.0
         return {"open": o, "high": h, "low": l, "close": c, "volume": v}
 
     def _ema(self, arr, span):
@@ -106,6 +104,15 @@ class MegaMarketAnalyzer:
         h = self.ltf['high'][-lookback:]
         l = self.ltf['low'][-lookback:]
         v = self.ltf['volume'][-lookback:]
+
+        if not self.ltf_has_real_vol:
+            return {
+                "poc": None,
+                "position": "UNAVAILABLE",
+                "delta_bias": "NEUTRAL",
+                "buy_pct": 50.0,
+                "volume_source": "ESTIMATED_OR_INCOMPLETE",
+            }
 
         price_min = np.min(l)
         price_max = np.max(h)
