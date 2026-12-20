@@ -19,16 +19,22 @@ Set `UNIFIED_DRY_RUN=0` only when a live Telegram polling session has been separ
 
 ## Docker
 
-The image uses Python 3.12, installs the Python requirements and the Tesseract OCR system package used by Forex image-pair detection, runs as an unprivileged user, and defaults to `UNIFIED_DRY_RUN=1`. The Compose file uses a private `.env` file and separate named volumes for Gold and Forex SQLite data.
+The image uses Python 3.12, installs the Python requirements and the Tesseract OCR system package used by Forex image-pair detection, runs as an unprivileged user, and defaults to `UNIFIED_DRY_RUN=1`. The Compose file uses a private `.env` file and separate named volumes for Gold and Forex SQLite plus runtime user data.
 
 1. Copy `.env.example` to `.env` and populate required values privately.
 2. Keep `UNIFIED_DRY_RUN=1` for a configuration-only container check.
 3. Do not set `UNIFIED_DRY_RUN=0` until live polling has been explicitly approved.
 4. Never bake `.env`, API keys, or Telegram tokens into the image.
 
+## Provider coordination and deployment scale
+
+The shared provider coordinator is process-local. Its request-rate limiter, in-flight coalescing, response cache, and circuit breaker protect calls made by one application process; they are not a distributed quota across multiple containers or hosts. The coordinator bounds each response to 10 MiB and its per-provider cache to 8 MiB / 128 entries.
+
+The supplied Compose deployment runs one application container. Do not scale it to multiple replicas while relying on the coordinator for a provider-wide rate limit or circuit breaker. A multi-replica deployment requires a shared distributed limiter/cache/circuit implementation or provider-side quota allocation per replica.
+
 ## SQLite lifecycle
 
-Tracker database operations use a dedicated connection context that commits or rolls back the transaction and always closes the SQLite connection. Gold and Forex retain independent database paths in unified mode.
+Tracker database operations use a dedicated connection context that commits or rolls back the transaction and always closes the SQLite connection. Gold and Forex retain independent database paths in unified mode. The Outbox uses expiring delivery leases; the provider coordinator remains process-local as described above.
 
 ## Dependency and CI checks
 
