@@ -50,3 +50,31 @@ def test_methodology_context_fails_closed_on_missing_candles():
     result = build_methodology_context([], _candles())
     assert result["status"] == "insufficient_data"
     assert result["methods"] == {}
+
+
+
+def test_ict_smc_reports_candidate_order_block_after_structure_break():
+    from unified_bot.market_education import _ict_smc
+
+    rows = []
+    for index in range(15):
+        close = 9.5
+        row = {
+            "open": close - 0.05,
+            "high": 10.0,
+            "low": 9.0,
+            "close": close,
+        }
+        if index == 5:
+            row.update(open=10.0, high=12.0, low=9.8, close=11.0)
+        if index == 8:
+            row.update(open=9.0, high=9.5, low=8.0, close=8.8)
+        if index == 13:
+            row.update(open=10.8, high=11.0, low=10.3, close=10.5)
+        if index == 14:
+            row.update(open=11.0, high=13.2, low=10.9, close=13.0)
+        rows.append(row)
+
+    result = _ict_smc(rows)
+    assert "BOS صاعد" in result
+    assert "Bullish Order Block" in result
