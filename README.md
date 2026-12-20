@@ -92,6 +92,21 @@ python -m qawi_bot.signal_bot
 - `qawi_bot/`: بوت الفوركس، OCR، الأخبار، التتبع.
 - `tests/`: اختبارات smoke والتحقق من مكونات التحليل والتتبع.
 
+## تقييم سجل الإشارات دون تشغيل البوتات
+
+يمكن إنتاج تقرير أداء إحصائي من نسخة SQLite المحلية بعد تفعيل الإشارات واستخدام تكاليف وسيط فعلية:
+
+```bash
+python -m tools.evaluate_signal_ledger \
+  --db "gold_bot/data/signals.sqlite3" \
+  --costs-json '{"XAU/USD":{"spread_price":0.1,"commission_bps_round_turn":0}}' \
+  --output "exports/gold-evaluation.json"
+```
+
+التقرير يقرأ قاعدة البيانات في وضع القراءة فقط ويحسب proxy متساوي الوزن من نتائج Ledger،
+مع متوسط الفوز والخسارة وعامل الربح والdrawdown ومجموع التكاليف. لا يوفر backtest،
+ولا يثبت سعراً تنفيذياً أو عمولة وسيط أو ملء صفقة حقيقيًا.
+
 ## مخزن المفاتيح المشفّر والمحمول
 
 يمكن حفظ ملف `.secrets.vault` المشفّر في مستودع خاص منفصل عن المستودع العام، ثم
