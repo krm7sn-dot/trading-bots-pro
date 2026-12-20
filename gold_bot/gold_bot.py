@@ -757,6 +757,9 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 if __name__ == "__main__":
+    # Standalone entrypoints must use the same dotenv snapshot as their engine
+    # configuration for both the dry-run decision and all provider gates.
+    SafetyGate.configure_environment(_ENGINE_ENV)
     if _unified_dry_run_enabled():
         print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
         raise SystemExit(0)
