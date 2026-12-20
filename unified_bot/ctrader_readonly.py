@@ -71,10 +71,10 @@ def trendbar_to_ohlcv(bar: Any, *, digits: int = 5) -> dict[str, Any]:
     scale = Decimal(100000)
     low = Decimal(low_raw) / scale
     values = {
-        "open": (low_raw + int(bar.deltaOpen)) / scale,
-        "high": (low_raw + int(bar.deltaHigh)) / scale,
+        "open": Decimal(low_raw + int(bar.deltaOpen)) / scale,
+        "high": Decimal(low_raw + int(bar.deltaHigh)) / scale,
         "low": low,
-        "close": (low_raw + int(bar.deltaClose)) / scale,
+        "close": Decimal(low_raw + int(bar.deltaClose)) / scale,
     }
     quantum = Decimal(1).scaleb(-int(digits))
     prices = {key: float(Decimal(value).quantize(quantum, rounding=ROUND_HALF_UP)) for key, value in values.items()}
