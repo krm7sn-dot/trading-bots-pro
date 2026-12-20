@@ -91,8 +91,13 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def app_authorized(envelope):
             payload = Protobuf.extract(envelope)
+            if _is_protocol_error(payload, protocol_error_types):
+                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
             if not isinstance(payload, ProtoOAApplicationAuthRes):
-                raise RuntimeError("Unexpected cTrader application-auth response.")
+                raise RuntimeError(json.dumps({
+                    "payloadType": type(payload).__name__,
+                    "description": "Unexpected cTrader application-auth response.",
+                }, ensure_ascii=False))
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = config.account_id
             req.accessToken = config.access_token
@@ -100,8 +105,13 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def account_authorized(envelope):
             payload = Protobuf.extract(envelope)
+            if _is_protocol_error(payload, protocol_error_types):
+                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
             if not isinstance(payload, ProtoOAAccountAuthRes):
-                raise RuntimeError("Unexpected cTrader account-auth response.")
+                raise RuntimeError(json.dumps({
+                    "payloadType": type(payload).__name__,
+                    "description": "Unexpected cTrader account-auth response.",
+                }, ensure_ascii=False))
             req = ProtoOASymbolsListReq()
             req.ctidTraderAccountId = config.account_id
             return send(req)
