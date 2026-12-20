@@ -430,3 +430,35 @@ def test_provider_cache_skips_payload_larger_than_cache_budget(monkeypatch):
     state = coordinator._state("market_news")
     assert state.cache == {}
     assert state.cache_bytes == 0
+
+
+def test_provider_cache_ttl_is_checked_after_state_lock_wait(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = [0.0]
+    calls = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: (calls.append(request.full_url) or _BytesResponse(b"fresh")),
+    )
+    coordinator = ProviderCoordinator(
+        min_interval=0, dedupe_ttl=5,
+        clock=lambda: now[0], sleeper=lambda delay: None,
+    )
+    request = _request("https://provider.invalid/ttl-lock")
+    assert coordinator.request_bytes("market_news", request, timeout=1) == b"fresh"
+    state = coordinator._state("market_news")
+
+    state.lock.acquire()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(coordinator.request_bytes, "market_news", request, timeout=1)
+            threading.Event().wait(0.1)
+            now[0] = 6.0
+            state.lock.release()
+            assert future.result(timeout=5) == b"fresh"
+    finally:
+        if state.lock._is_owned():
+            state.lock.release()
+    assert len(calls) == 2
