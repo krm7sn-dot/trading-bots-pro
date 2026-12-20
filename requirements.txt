@@ -1,3 +1,4 @@
 python-telegram-bot>=20.8,<23
 numpy>=1.26,<3
 cryptography>=42,<47
+tzdata>=2025.2; platform_system == "Windows"
