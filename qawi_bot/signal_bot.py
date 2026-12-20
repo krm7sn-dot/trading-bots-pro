@@ -379,6 +379,8 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
     candles_h4 = _fetch_h4_candles(pair, now)
     if not candles_h4:
         return "WAIT", "بيانات H4 غير متاحة؛ تعذر تأكيد إشارة التداول."
+    if not isinstance(candles_h4, list) or len(candles_h4) < 20:
+        return "WAIT", "بيانات H4 غير كافية (يلزم 20 شمعة على الأقل)؛ تم إيقاف الإشارة."
     fresh, freshness_reason = check_candle_freshness(candles_h4, "4h")
     if not fresh:
         return "WAIT", "⛔ Zaqora FX: " + freshness_reason
