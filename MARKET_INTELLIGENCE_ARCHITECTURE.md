@@ -34,3 +34,19 @@ Build an evidence-grounded market-analysis layer for Gold and Forex. Gemini is a
 
 ## Important limitations
 Current RSS headline collection is mostly title/keyword based and often lacks reliable publication timestamps or article body. The AI must label such evidence as limited and must not infer actual market impact from a title alone. Improve source metadata and deduplication before treating sentiment as a quantitative feature.
+
+
+## Trading methodology context (implemented)
+
+Both Gold and Forex market snapshots now attach bounded, deterministic notes from independent research lenses: price action, Dow-style structure context, ICT/SMC liquidity context, trend-following EMA alignment, and a limited Wyckoff range/volume context. Elliott-wave output is explicitly marked unavailable rather than inventing a wave count. These notes are descriptive evidence for Gemini and the user; they are not votes, entry signals, or strategy weights. Missing real volume is disclosed, not synthesized. The final technical signal and existing risk gates remain authoritative.
+
+## News and calendar handling
+
+RSS headlines remain source-labelled and timestamp-checked before entering the AI snapshot. Economic-calendar events are filtered to the currencies relevant to the instrument and bounded to the surrounding event window. Headline text is untrusted input; a headline alone cannot establish causality or a market direction. When feed freshness or candle freshness cannot be established, the AI layer must be skipped or clearly report limited evidence.
+
+## Next validation work
+
+- Add feed-level source URLs and robust cross-feed canonical deduplication without widening stale-news acceptance.
+- Verify the Gold and Forex Telegram reports display the source, publication age, event time in Asia/Baghdad, and methodology limitations.
+- Add offline outcome-scoring for AI assessments against completed signals, with no automatic changes to strategy thresholds.
+- Keep all live provider calls mocked in tests and leave AI shadow opt-in disabled by default.
