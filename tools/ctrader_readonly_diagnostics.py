@@ -47,6 +47,18 @@ def _is_protocol_error(payload, error_types):
     return bool(error_types) and isinstance(payload, tuple(error_types))
 
 
+def _validate_auth_payload(payload, expected_type, error_types, config, stage):
+    """Validate an auth response and preserve structured protocol errors."""
+    if _is_protocol_error(payload, error_types):
+        raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
+    if not isinstance(payload, expected_type):
+        raise RuntimeError(json.dumps({
+            "payloadType": type(payload).__name__,
+            "description": f"Unexpected cTrader {stage} response.",
+        }, ensure_ascii=False))
+    return payload
+
+
 def run_readonly(config, symbols_requested, periods, count):
     # Import Spotware SDK only after the explicit network and environment gates.
     from ctrader_open_api import Client, Protobuf, TcpProtocol, EndPoints
@@ -107,13 +119,9 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def app_authorized(envelope):
             payload = Protobuf.extract(envelope)
-            if _is_protocol_error(payload, protocol_error_types):
-                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
-            if not isinstance(payload, ProtoOAApplicationAuthRes):
-                raise RuntimeError(json.dumps({
-                    "payloadType": type(payload).__name__,
-                    "description": "Unexpected cTrader application-auth response.",
-                }, ensure_ascii=False))
+            _validate_auth_payload(
+                payload, ProtoOAApplicationAuthRes, protocol_error_types, config, "application-auth"
+            )
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = config.account_id
             req.accessToken = config.access_token
@@ -121,13 +129,9 @@ def run_readonly(config, symbols_requested, periods, count):
 
         def account_authorized(envelope):
             payload = Protobuf.extract(envelope)
-            if _is_protocol_error(payload, protocol_error_types):
-                raise RuntimeError(json.dumps(protocol_error_details(payload, config), ensure_ascii=False))
-            if not isinstance(payload, ProtoOAAccountAuthRes):
-                raise RuntimeError(json.dumps({
-                    "payloadType": type(payload).__name__,
-                    "description": "Unexpected cTrader account-auth response.",
-                }, ensure_ascii=False))
+            _validate_auth_payload(
+                payload, ProtoOAAccountAuthRes, protocol_error_types, config, "account-auth"
+            )
             req = ProtoOASymbolsListReq()
             req.ctidTraderAccountId = config.account_id
             return send(req)
