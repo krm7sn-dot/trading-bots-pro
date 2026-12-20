@@ -21,6 +21,7 @@ import os
 import json
 import time
 import random
+import tempfile
 import asyncio
 import urllib.parse
 import urllib.request
@@ -71,11 +72,12 @@ def _ensure_runtime_directory() -> None:
 STICKERS = {}
 
 def _atomic_write_json(path: str, data) -> None:
-    """Write JSON through a same-directory temporary file to avoid truncation."""
+    """Write private JSON through a unique same-directory temporary file."""
     _ensure_runtime_directory()
-    tmp = path + ".tmp"
+    parent = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
     try:
-        with open(tmp, "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
@@ -137,13 +139,7 @@ def load_subs() -> set:
         return set()
 def save_subs(s: set) -> None:
     try:
-        _ensure_runtime_directory()
-        tmp = SUBS_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(sorted(int(x) for x in s), f)
-        os.replace(tmp, SUBS_PATH)
-        if os.name == "posix":
-            os.chmod(SUBS_PATH, 0o600)
+        _atomic_write_json(SUBS_PATH, sorted(int(x) for x in s))
     except OSError:
         logging.exception("Could not save subscribers")
 SUBSCRIBERS = load_subs()
