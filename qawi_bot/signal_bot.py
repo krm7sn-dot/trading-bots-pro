@@ -156,8 +156,7 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
             engine_env_get("QAWI_AI_SHADOW_ENABLED", "", _ENGINE_ENV)
             or engine_env_get("AI_SHADOW_ENABLED", "0", _ENGINE_ENV)
         )
-    if shadow_enabled.strip() != "1":
-        return None
+    gemini_enabled = shadow_enabled.strip() == "1"
 
     try:
         now = time.time()
@@ -192,9 +191,17 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
             headlines=headlines,
             calendar_events=events,
         )
-        return analyze_market_with_gemini(
-            pair, analysis_tf, direction, snapshot
+        if not isinstance(snapshot, dict):
+            return None
+        analysis = (
+            analyze_market_with_gemini(pair, analysis_tf, direction, snapshot)
+            if gemini_enabled else None
         )
+        result = dict(analysis) if isinstance(analysis, dict) else {}
+        result["trading_methodologies"] = snapshot.get("trading_methodologies", {})
+        result["news_headlines"] = snapshot.get("news_headlines", [])
+        result["economic_events"] = snapshot.get("economic_events", [])
+        return result if any(result.values()) else None
     except Exception as exc:
         logging.warning(
             "Forex shadow market analysis unavailable (%s)",
@@ -206,36 +213,68 @@ def _run_forex_market_ai(pair, timeframe, direction, note, context):
 def _append_forex_ai_report(note, analysis):
     if not isinstance(analysis, dict):
         return note
+    lines = []
+    if "market_regime" in analysis:
+        lines.extend([
+            "🧠 تحليل Gemini — وضع المراقبة فقط",
+            f"نظام السوق: {analysis.get('market_regime', 'unclear')}",
+            f"الانحياز التحليلي: {analysis.get('directional_bias', 'neutral')}",
+            f"تقييم الإشارة الحالية: {analysis.get('signal_assessment', 'uncertain')}",
+            f"الثقة التحليلية: {analysis.get('confidence', 0)}% (ليست احتمال ربح)",
+            f"مخاطر الأحداث: {analysis.get('event_risk', 'unknown')}",
+        ])
+        drivers = analysis.get("key_drivers", [])
+        if isinstance(drivers, list) and drivers:
+            lines.append("العوامل المؤثرة:")
+            lines.extend(f"• {str(item)[:160]}" for item in drivers[:5])
+        for label, key in (
+            ("السيناريو الصاعد", "bullish_scenario"),
+            ("السيناريو الهابط", "bearish_scenario"),
+            ("شرط إبطال التحليل", "invalidation_condition"),
+            ("الخلاصة", "summary"),
+        ):
+            value = analysis.get(key)
+            if isinstance(value, str) and value.strip():
+                lines.append(f"{label}: {value.strip()}")
+    methodology = analysis.get("trading_methodologies", {})
+    methods = methodology.get("methods", {}) if isinstance(methodology, dict) else {}
+    labels = {
+        "price_action": "حركة السعر", "ict_smc": "ICT / SMC",
+        "wyckoff": "وايكوف", "trend_momentum": "الاتجاه والزخم",
+        "volume_profile": "ملف الحجم",
+    }
+    if isinstance(methods, dict) and methods:
+        lines.extend(["", "📚 المدارس التحليلية الخمس — قراءة وصفية"])
+        for key, label in labels.items():
+            value = methods.get(key)
+            if isinstance(value, str) and value:
+                lines.append(f"• {label}: {value}")
+        disclaimer = methodology.get("disclaimer")
+        if isinstance(disclaimer, str) and disclaimer:
+            lines.append(f"تنبيه: {disclaimer}")
+    headlines = analysis.get("news_headlines", [])
+    if isinstance(headlines, list) and headlines:
+        lines.extend(["", "📰 الأخبار الحديثة (عناوين فقط)"])
+        for item in headlines[:3]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "")[:180]
+            source = str(item.get("source") or "مصدر غير محدد")[:80]
+            age = item.get("age_seconds")
+            age_text = f" — قبل {max(0, int(age)) // 60} دقيقة" if isinstance(age, (int, float)) else ""
+            lines.append(f"• {title} [{source}]{age_text}")
+    events = analysis.get("economic_events", [])
+    if isinstance(events, list) and events:
+        lines.extend(["", "🗓️ التقويم الاقتصادي — توقيت بغداد"])
+        for item in events[:3]:
+            if isinstance(item, dict):
+                lines.append(
+                    f"• {item.get('currency', '')} | {item.get('impact', '')} | "
+                    f"{item.get('title', '')[:100]} | {item.get('timestamp_baghdad', '')}"
+                )
+    return note if not lines else note + "\n" + "\n".join(lines)
 
-    lines = [
-        "",
-        "🧠 تحليل الذكاء الاصطناعي للسوق — Shadow Analysis",
-        f"نظام السوق: {analysis.get('market_regime', 'unclear')}",
-        f"الانحياز: {analysis.get('directional_bias', 'neutral')}",
-        f"تقييم الإشارة: {analysis.get('signal_assessment', 'uncertain')}",
-        f"الثقة التحليلية: {analysis.get('confidence', 0)}% (ليست احتمال ربح)",
-        f"مخاطر الأحداث: {analysis.get('event_risk', 'unknown')}",
-    ]
 
-    drivers = analysis.get("key_drivers", [])
-    if isinstance(drivers, list) and drivers:
-        lines.append("العوامل المؤثرة:")
-        lines.extend(f"• {str(item)}" for item in drivers[:5])
-
-    for label, key in (
-        ("السيناريو الصاعد", "bullish_scenario"),
-        ("السيناريو الهابط", "bearish_scenario"),
-        ("شرط إبطال التحليل", "invalidation_condition"),
-    ):
-        value = analysis.get(key)
-        if isinstance(value, str) and value.strip():
-            lines.append(f"{label}: {value.strip()}")
-
-    summary = analysis.get("summary")
-    if isinstance(summary, str) and summary.strip():
-        lines.append(f"الخلاصة: {summary.strip()}")
-
-    return note + "\n" + "\n".join(lines)
 
 
 def adx(closed: list[dict], period: int = 14) -> float:
