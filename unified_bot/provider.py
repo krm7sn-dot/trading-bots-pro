@@ -19,7 +19,7 @@ from typing import Any
 from unified_bot.safety import SafetyGate
 
 
-_TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+_TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 
 def _counts_toward_provider_circuit(exc: BaseException) -> bool:
