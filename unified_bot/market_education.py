@@ -248,7 +248,7 @@ def build_methodology_context(ltf_candles: Any, htf_candles: Any) -> dict:
         }
     return {
         "status": "descriptive",
-        "disclaimer": "مدارس مستقلة قد تختلف؛ ليست تصويتاً أو توصية دخول ولا تغيّر الإشارة أو المخاطر.",
+        "disclaimer": "مدارس مستقلة قد تختلف؛ قراءة وصفية لا تغيّر CALL/PUT/WAIT، وليست تصويتاً أو توصية دخول ولا تغيّر إدارة المخاطر.",
         "methods": {
             "price_action": _price_action(ltf),
             "ict_smc": _ict_smc(ltf),
