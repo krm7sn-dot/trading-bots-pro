@@ -5,7 +5,7 @@ class MegaMarketAnalyzer:
     def __init__(self, candles_ltf: list, candles_h4: list):
         """
         candles_ltf / candles_h4: قائمة قواميس (List of Dicts) كل عنصر يحتوي على:
-        {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float (اختياري)}
+        {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float, 'volume_source': 'real' (للبيانات الموثقة فقط)}
         """
         self.ltf_has_real_vol = self._has_complete_real_volume(candles_ltf)
         self.h4_has_real_vol = self._has_complete_real_volume(candles_h4)
@@ -17,18 +17,19 @@ class MegaMarketAnalyzer:
             candles = candles.to_dict("records")
         if not isinstance(candles, (list, tuple)) or not candles:
             return False
+
+        real_volume_sources = {"real", "provider_real", "exchange_real", "tick_real"}
         try:
-            values = []
             for item in candles:
                 if not isinstance(item, dict) or "volume" not in item:
                     return False
                 if item["volume"] is None:
                     return False
                 value = float(item["volume"])
-                if not np.isfinite(value) or value < 0:
+                source = str(item.get("volume_source") or "").strip().lower()
+                if not np.isfinite(value) or value <= 0 or source not in real_volume_sources:
                     return False
-                values.append(value)
-            return any(value > 0 for value in values)
+            return True
         except (TypeError, ValueError, OverflowError):
             return False
 
