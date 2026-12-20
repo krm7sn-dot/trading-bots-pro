@@ -144,7 +144,7 @@ def assess_history(
         delta = int((following - previous).total_seconds())
         if delta > seconds:
             # Weekend closures are not candle gaps.
-            if following.weekday() == 0 and previous.weekday() == 4:
+            if following.weekday() in (6, 0) and previous.weekday() == 4:
                 continue
             missed = max(0, delta // seconds - 1)
             if missed:
