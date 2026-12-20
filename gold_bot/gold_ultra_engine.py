@@ -1,4 +1,5 @@
 import datetime
+from unified_bot.market_session import is_rollover_window
 import numpy as np
 
 class GoldUltraEngine:
@@ -262,8 +263,7 @@ class GoldUltraEngine:
                 "notes": ["بيانات H4 غير كافية (الحد الأدنى 6 شموع)"],
             }
 
-        utc_hr = datetime.datetime.now(datetime.timezone.utc).hour
-        if 21 <= utc_hr <= 23:
+        if is_rollover_window():
             return {"signal": "WAIT", "confidence": 50, "notes": ["🛑 فترة التمديد الليلي (Rollover) - سبريد مرتفع"]}
 
         atr_r = self._atr_ratio()
