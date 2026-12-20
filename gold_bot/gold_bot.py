@@ -60,11 +60,19 @@ RUNTIME_DIR = os.path.abspath(
     engine_env_get("GOLD_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or PROJECT_DIR
 )
 STICKERS_PATH = os.path.join(RUNTIME_DIR, "stickers.json")
+
+
+def _ensure_runtime_directory() -> None:
+    os.makedirs(RUNTIME_DIR, mode=0o700, exist_ok=True)
+    if os.name == "posix" and os.path.abspath(RUNTIME_DIR) != os.path.abspath(PROJECT_DIR):
+        os.chmod(RUNTIME_DIR, 0o700)
+
+
 STICKERS = {}
 
 def _atomic_write_json(path: str, data) -> None:
     """Write JSON through a same-directory temporary file to avoid truncation."""
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    _ensure_runtime_directory()
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as stream:
@@ -72,6 +80,8 @@ def _atomic_write_json(path: str, data) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, path)
+        if os.name == "posix":
+            os.chmod(path, 0o600)
     finally:
         try:
             if os.path.exists(tmp):
@@ -127,11 +137,13 @@ def load_subs() -> set:
         return set()
 def save_subs(s: set) -> None:
     try:
-        os.makedirs(os.path.dirname(SUBS_PATH) or ".", exist_ok=True)
+        _ensure_runtime_directory()
         tmp = SUBS_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(sorted(int(x) for x in s), f)
         os.replace(tmp, SUBS_PATH)
+        if os.name == "posix":
+            os.chmod(SUBS_PATH, 0o600)
     except OSError:
         logging.exception("Could not save subscribers")
 SUBSCRIBERS = load_subs()
@@ -503,10 +515,16 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _atomic_write_json(STICKERS_PATH, STICKERS)
         await msg.reply_text(f"✅ تم حفظ ملصق **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
     elif msg.photo:
-        os.makedirs(os.path.join(RUNTIME_DIR, "images"), exist_ok=True)
+        _ensure_runtime_directory()
+        images_dir = os.path.join(RUNTIME_DIR, "images")
+        os.makedirs(images_dir, mode=0o700, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(images_dir, 0o700)
         photo_file = await msg.photo[-1].get_file()
         save_path = os.path.join(RUNTIME_DIR, "images", f"{tag.lower()}.jpg")
         await photo_file.download_to_drive(save_path)
+        if os.name == "posix":
+            os.chmod(save_path, 0o600)
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 
 async def auto_scanner_loop(app):
