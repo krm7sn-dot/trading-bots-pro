@@ -718,9 +718,19 @@ def test_standalone_engines_configure_safety_from_dotenv_snapshot(monkeypatch):
     from gold_bot import gold_bot as gold
     from qawi_bot import signal_bot as forex
 
+    # A process-level value intentionally wins over the configured snapshot.
+    # Clear it here so this test exercises the standalone dotenv fallback and
+    # remains deterministic on developer machines and CI runners.
+    monkeypatch.delenv("UNIFIED_DRY_RUN", raising=False)
     monkeypatch.setattr(gold.SafetyGate, "_default_environment", None)
     for module in (gold, forex):
         snapshot = {"UNIFIED_DRY_RUN": "0"}
         monkeypatch.setattr(module, "_ENGINE_ENV", snapshot)
         module._configure_standalone_safety()
         assert module.SafetyGate.dry_run_enabled() is False
+
+    # Preserve and explicitly verify the documented process-env override.
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    assert gold.SafetyGate.dry_run_enabled() is True
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+    assert gold.SafetyGate.dry_run_enabled() is False
