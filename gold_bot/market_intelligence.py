@@ -178,7 +178,8 @@ def _normalize_headlines(
     if not isinstance(items, (list, tuple)):
         return []
     output = []
-    seen = set()
+    seen_urls = set()
+    seen_titles = set()
     baghdad_tz = dt.timezone(dt.timedelta(hours=3))
     for item in items:
         if not isinstance(item, dict):
@@ -199,10 +200,15 @@ def _normalize_headlines(
         if published > fetched + 300:
             continue
         normalized_title = re.sub(r"\s+", " ", re.sub(r"[^\w ]+", " ", title.casefold())).strip()
-        key = source_url or normalized_title
-        if not key or key in seen:
+        if not normalized_title:
             continue
-        seen.add(key)
+        if source_url and source_url in seen_urls:
+            continue
+        if normalized_title in seen_titles:
+            continue
+        if source_url:
+            seen_urls.add(source_url)
+        seen_titles.add(normalized_title)
         output.append({
             "title": title,
             "source": source,
