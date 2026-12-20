@@ -1600,3 +1600,18 @@ def test_encrypted_vault_is_excluded_from_git_and_docker_build_context():
     assert "*.vault" in gitignore
     assert ".secrets.vault" in dockerignore
     assert "*.vault" in dockerignore
+
+
+def test_runtime_user_data_is_excluded_from_git_and_docker_images():
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    runtime_paths = (
+        "gold_bot/images/",
+        "gold_bot/stickers.json",
+        "gold_bot/subscribers.json",
+        "qawi_bot/stickers.json",
+        "qawi_bot/otc_closes.json",
+    )
+    for path in runtime_paths:
+        assert path in gitignore
+        assert path in dockerignore
