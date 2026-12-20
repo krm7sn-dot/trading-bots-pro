@@ -1591,3 +1591,12 @@ def test_signal_tracker_persistence_returns_success_only_after_sqlite_insert(tmp
         monkeypatch.setattr(tracker, "_fetch_td_live_price", lambda symbol: 0.0)
         not_saved = tracker.record_signal("OutboxTest", "XAU/USD", "5m", "PUT", "no quote")
         assert not_saved is False
+
+
+def test_encrypted_vault_is_excluded_from_git_and_docker_build_context():
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert ".secrets.vault" in gitignore
+    assert "*.vault" in gitignore
+    assert ".secrets.vault" in dockerignore
+    assert "*.vault" in dockerignore

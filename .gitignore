@@ -9,6 +9,8 @@ qawi_bot/stickers.json
 qawi_bot/otc_closes.json
 
 # Plaintext secrets and local environment files
+.secrets.vault
+*.vault
 .env
 .env.*
 !.env.example
