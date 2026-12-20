@@ -106,7 +106,8 @@ def run_readonly(config, symbols_requested, periods, count):
                             lambda response: store_bars(response, req_name, req_period, req_digits)
                         )
                     chain.addCallback(fetch_period)
-            chain.addErrback(fail)\n            chain.addBoth(lambda value: (stop(), value)[1])
+            chain.addErrback(fail)
+            chain.addBoth(lambda value: (stop(), value)[1])
             return chain
 
         def store_bars(envelope, name, period, digits):
