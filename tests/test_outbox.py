@@ -188,3 +188,40 @@ def test_expired_lease_cannot_be_revived_by_old_owner(tmp_path):
         db, [claimed["id"]], claimed["lease_owner"],
         lease_seconds=30, now=15,
     ) == 0
+
+
+def test_expired_lease_owner_cannot_acknowledge_or_release_delivery(tmp_path):
+    from unified_bot.outbox import mark_delivered, release_for_retry
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "expired:ack", {"text": "old"}, now=10)
+    claimed = claim_pending(db, now=10, lease_seconds=5)[0]
+
+    assert not mark_delivered(
+        db, claimed["id"], claimed["lease_owner"], now=15
+    )
+    # The old owner cannot mutate an expired lease even before another
+    # dispatcher has reclaimed it.
+    with sqlite3.connect(db) as conn:
+        row = conn.execute(
+            "SELECT state, lease_owner, lease_until FROM delivery_outbox WHERE id=?",
+            (claimed["id"],),
+        ).fetchone()
+    assert row[0] == "inflight"
+    assert row[1] == claimed["lease_owner"]
+    assert row[2] == 15
+
+
+def test_expired_lease_owner_cannot_release_delivery_at_expiry(tmp_path, monkeypatch):
+    from unified_bot.outbox import release_for_retry
+
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "expired:release", {"text": "old"}, now=10)
+    claimed = claim_pending(db, now=10, lease_seconds=5)[0]
+    monkeypatch.setattr("unified_bot.outbox.time.time", lambda: 15.0)
+
+    assert not release_for_retry(
+        db, claimed["id"], claimed["lease_owner"],
+        error_type="TimeoutError", retry_delay=0,
+    )
+    assert _rows(db)[0][1] == "inflight"
