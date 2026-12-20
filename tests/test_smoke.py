@@ -1718,3 +1718,45 @@ def test_risk_proxy_rejects_outcomes_inconsistent_with_prices(tmp_path):
         assert report["trades"] == 0
         assert report["rejected_rows"] == 4
         assert report["costs_complete"] is False
+
+
+def test_gold_runtime_user_data_uses_configured_persistent_directory(tmp_path, monkeypatch):
+    import json
+    from gold_bot import gold_bot as gold
+
+    runtime = tmp_path / "gold-runtime"
+    monkeypatch.setattr(gold, "RUNTIME_DIR", str(runtime))
+    monkeypatch.setattr(gold, "STICKERS_PATH", str(runtime / "stickers.json"))
+    monkeypatch.setattr(gold, "SUBS_PATH", str(runtime / "subscribers.json"))
+
+    gold._atomic_write_json(gold.STICKERS_PATH, {"CALL": "sticker-id"})
+    gold.save_subs({12345})
+    assert (runtime / "stickers.json").is_file()
+    assert json.loads((runtime / "stickers.json").read_text(encoding="utf-8")) == {"CALL": "sticker-id"}
+    assert json.loads((runtime / "subscribers.json").read_text(encoding="utf-8")) == [12345]
+
+
+def test_forex_runtime_user_data_uses_configured_persistent_directory(tmp_path, monkeypatch):
+    import json
+    from qawi_bot import signal_bot as forex
+
+    runtime = tmp_path / "forex-runtime"
+    monkeypatch.setattr(forex, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(forex, "STICKERS_FILE", runtime / "stickers.json")
+    monkeypatch.setattr(forex, "OTC_FILE", runtime / "otc_closes.json")
+
+    forex.save_stickers({"CALL": "sticker-id"})
+    forex.save_otc({"EUR/USD": [1.1, 1.2]})
+    assert (runtime / "stickers.json").is_file()
+    assert json.loads((runtime / "stickers.json").read_text(encoding="utf-8")) == {"CALL": "sticker-id"}
+    assert forex.load_otc() == {"EUR/USD": [1.1, 1.2]}
+
+
+def test_docker_compose_persists_runtime_user_data_in_database_volumes():
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "GOLD_RUNTIME_DATA_DIR: /app/gold_bot/data/runtime" in compose
+    assert "QAWI_RUNTIME_DATA_DIR: /app/qawi_bot/data/runtime" in compose
+    assert "- gold-data:/app/gold_bot/data" in compose
+    assert "- forex-data:/app/qawi_bot/data" in compose
