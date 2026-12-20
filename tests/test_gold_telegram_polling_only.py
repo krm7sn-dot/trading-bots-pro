@@ -16,11 +16,23 @@ def test_polling_only_requires_dry_run_and_does_not_start_workers():
 
 
 def test_polling_only_timeframe_text_is_acknowledged_without_market_analysis():
-    handler = SOURCE[SOURCE.index("async def save_custom_media"):SOURCE.index("async def ", SOURCE.index("async def save_custom_media") + 10)]
-    guard = handler.index("if TELEGRAM_POLLING_ONLY:")
-    analyze = handler.index("analyze_gold(")
-    assert guard < analyze
-    assert "لم يتم جلب بيانات السوق أو تحليلها" in handler
+    import ast
+
+    tree = ast.parse(SOURCE)
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "save_custom_media"
+    )
+    handler = ast.get_source_segment(SOURCE, function)
+    text_start = handler.index("t = update.message.text.strip()")
+    guard = handler.index("if TELEGRAM_POLLING_ONLY:", text_start)
+    next_live_path = handler.index('if t == "📰 أخبار أربيل":', guard)
+    polling_branch = handler[guard:next_live_path]
+    assert "if t in tf_buttons:" in polling_branch
+    assert "reply_text(" in polling_branch
+    assert "return" in polling_branch
+    assert "analyze_gold(" not in polling_branch
+    assert "لم يتم جلب بيانات السوق أو تحليلها" in polling_branch
 
 
 def test_polling_only_health_and_callback_return_before_live_paths():
