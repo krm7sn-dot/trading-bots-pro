@@ -54,31 +54,6 @@ def save_otc_data(path: str | Path, data: dict[str, list[float]]) -> None:
             parsed.append(number)
         normalized[pair] = parsed[-60:]
 
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name: str | None = None
-    try:
-        # A unique same-directory temporary file prevents concurrent writers
-        # from truncating or replacing one another's staging file.
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            temporary_name = stream.name
-            json.dump(normalized, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_name, target)
-        if os.name == "posix":
-            os.chmod(target, 0o600)
-        temporary_name = None
-    finally:
-        if temporary_name is not None:
-            try:
-                Path(temporary_name).unlink(missing_ok=True)
-            except OSError:
-                pass
+    from unified_bot.atomic_json import atomic_write_json
+
+    atomic_write_json(path, normalized, indent=None, separators=(",", ":"))
