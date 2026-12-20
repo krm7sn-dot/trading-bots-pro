@@ -395,7 +395,10 @@ def _append_gold_ai_report(report, analysis):
             source = str(item.get("source") or "مصدر غير محدد")[:80]
             age = item.get("age_seconds")
             age_text = f" — قبل {max(0, int(age)) // 60} دقيقة" if isinstance(age, (int, float)) else ""
-            lines.append(f"• {title} [{source}]{age_text}")
+            topic = str(item.get("topic") or "markets")[:24]
+            published = str(item.get("published_at_baghdad") or "")[:25]
+            time_text = f" — بغداد {published}" if published else ""
+            lines.append(f"• {title} [{source} | {topic}]{age_text}{time_text}")
     events = analysis.get("economic_events", [])
     if isinstance(events, list) and events:
         lines.extend(["", "🗓️ التقويم الاقتصادي — توقيت بغداد"])
