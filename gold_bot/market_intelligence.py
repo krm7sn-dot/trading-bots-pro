@@ -306,8 +306,6 @@ def _validate_candle_series(candles: Any, timeframe: str, now_ts: float):
         if timestamps[-1] > now_ts + 60:
             return False, "future_candle"
         closed_ts = timestamps[-2]
-        if closed_ts + seconds > now_ts:
-            return False, "unclosed_candle"
 
     age = now_ts - closed_ts
     if age < -60:
