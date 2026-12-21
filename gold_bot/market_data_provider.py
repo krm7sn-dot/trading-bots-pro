@@ -28,13 +28,21 @@ def _safe_reason(error: Exception) -> str:
     return type(error).__name__
 
 
-def _normalize_and_check(raw: list[dict], timeframe: str, *, now: float | None = None) -> list[dict]:
+def _normalize_and_check(
+    raw: list[dict],
+    timeframe: str,
+    *,
+    now: float | None = None,
+    minimum_candles: int = 10,
+) -> list[dict]:
     try:
         candles = normalize_candles(raw, timeframe, now=now)
     except CandleNormalizationError as exc:
         raise CandleProviderRejected(f"candle normalization failed: {exc}") from None
-    if len(candles) < 10:
-        raise CandleProviderRejected(f"insufficient closed candles ({len(candles)}).")
+    if len(candles) < minimum_candles:
+        raise CandleProviderRejected(
+            f"insufficient closed candles ({len(candles)}; need {minimum_candles})."
+        )
     fresh, reason = check_candle_freshness(candles, timeframe, now=now)
     if not fresh:
         raise CandleProviderRejected(reason)
@@ -84,17 +92,29 @@ def fetch_preferred_gold_candles(
     admin_commands_only: bool = False,
     ctrader_fetcher=None,
     fallback_fetcher=None,
+    minimum_candles: int = 10,
 ) -> list[dict]:
     """Return one complete validated candle set; never blend providers."""
     if admin_commands_only:
         return []
+    if isinstance(outputsize, bool) or isinstance(minimum_candles, bool):
+        raise ValueError("Candle counts must be positive integers.")
+    try:
+        requested_count = int(outputsize)
+        required_count = int(minimum_candles)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Candle counts must be positive integers.") from None
+    if requested_count < 2 or required_count < 2 or required_count > requested_count:
+        raise ValueError("minimum_candles must be between 2 and outputsize.")
     env = environ if environ is not None else current_engine_environment("gold")
     primary = ctrader_fetcher or fetch_ctrader_trendbars
     fallback = fallback_fetcher or _fetch_twelve_data
 
     try:
-        raw_primary = primary(timeframe, int(outputsize), environ=env)
-        candles = _normalize_and_check(raw_primary, timeframe, now=now)
+        raw_primary = primary(timeframe, requested_count, environ=env)
+        candles = _normalize_and_check(
+            raw_primary, timeframe, now=now, minimum_candles=required_count
+        )
         provider = "ctrader"
         for item in candles:
             item["data_provider"] = provider
@@ -109,8 +129,10 @@ def fetch_preferred_gold_candles(
         )
 
     try:
-        raw_fallback = fallback(timeframe, int(outputsize), environ=env)
-        candles = _normalize_and_check(raw_fallback, timeframe, now=now)
+        raw_fallback = fallback(timeframe, requested_count, environ=env)
+        candles = _normalize_and_check(
+            raw_fallback, timeframe, now=now, minimum_candles=required_count
+        )
         for item in candles:
             item["data_provider"] = "twelve_data"
         logging.warning(
