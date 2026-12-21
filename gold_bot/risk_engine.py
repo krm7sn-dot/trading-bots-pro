@@ -10,8 +10,11 @@ import datetime as dt
 import json
 import math
 import os
-from gold_bot.config import current_engine_environment, engine_env_get
 import sqlite3
+from pathlib import Path
+
+from gold_bot.config import current_engine_environment, engine_env_get
+from gold_bot.market_data import candle_close_time
 
 _ENGINE_PREFIX = "GOLD"
 _ENGINE_ENV = current_engine_environment("gold")
@@ -65,7 +68,12 @@ def validate_risk_config(
             try:
                 spread = float(cfg["spread_price"])
                 commission = float(cfg["commission_bps_round_turn"])
-                if not math.isfinite(spread) or not math.isfinite(commission) or spread < 0 or commission < 0:
+                if (
+                    not math.isfinite(spread)
+                    or not math.isfinite(commission)
+                    or spread < 0
+                    or commission < 0
+                ):
                     raise ValueError("invalid costs")
             except (KeyError, TypeError, ValueError, OverflowError):
                 missing.append(symbol)
@@ -75,13 +83,15 @@ def validate_risk_config(
     except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
         return False, "invalid risk limit or RISK_COSTS_JSON"
 
-from pathlib import Path
 
 BAGHDAD = dt.timezone(dt.timedelta(hours=3))
 TF_SECONDS = {
-    "1m": 60, "1min": 60, "5m": 300, "5min": 300,
-    "15m": 900, "15min": 900, "30m": 1800, "30min": 1800,
-    "1h": 3600, "1H": 3600, "4h": 14400, "4H": 14400,
+    "1m": 60, "1min": 60,
+    "5m": 300, "5min": 300,
+    "15m": 900, "15min": 900,
+    "30m": 1800, "30min": 1800,
+    "1h": 3600, "1H": 3600,
+    "4h": 14400, "4H": 14400,
     "1d": 86400, "1D": 86400, "1day": 86400,
     "1w": 604800, "1W": 604800, "1week": 604800,
     "1M": 2592000, "1month": 2592000,
@@ -144,7 +154,14 @@ def check_candle_freshness(
             return False, f"Invalid candle timestamp at index {index}."
         if candle_ts > current + 60:
             return False, f"Candle timestamp is in the future at index {index}."
-        if candle_ts + interval > current:
+        try:
+            close_time = candle_close_time(
+                dt.datetime.fromtimestamp(candle_ts, dt.timezone.utc),
+                timeframe,
+            ).timestamp()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return False, f"Invalid candle interval at index {index}."
+        if close_time > current:
             return False, f"Unclosed candle detected at index {index}."
         if timestamps and candle_ts <= timestamps[-1]:
             return False, "Candle timestamps are not strictly increasing."

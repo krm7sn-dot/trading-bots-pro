@@ -164,3 +164,98 @@ def test_gold_payload_with_too_few_candles_is_rejected():
 
     with pytest.raises(CandleNormalizationError):
         normalize_candles(rows, "5min", now=now)
+
+
+
+def _rows_at_times(stamps):
+    return [
+        {
+            "datetime": stamp.isoformat().replace("+00:00", "Z"),
+            "open": "2650",
+            "high": "2652",
+            "low": "2649",
+            "close": "2651",
+            "volume": "10",
+            "volume_source": "exchange_real",
+        }
+        for stamp in stamps
+    ]
+
+
+def test_gold_intraday_weekend_closure_is_still_accepted():
+    friday = dt.datetime(2026, 12, 18, 20, 0, tzinfo=UTC)
+    monday = dt.datetime(2026, 12, 21, 20, 0, tzinfo=UTC)
+    stamps = [
+        friday,
+        friday + dt.timedelta(minutes=5),
+        monday,
+        monday + dt.timedelta(minutes=5),
+    ]
+    now = dt.datetime(2026, 12, 22, 12, 0, tzinfo=UTC).timestamp()
+
+    result = normalize_candles(
+        _rows_at_times(stamps), "5min", now=now
+    )
+
+    assert len(result) == 4
+
+
+def test_gold_multiweek_gap_is_rejected_even_when_it_crosses_weekends():
+    first = dt.datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    second = dt.datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
+    stamps = [
+        first,
+        first + dt.timedelta(minutes=5),
+        second,
+        second + dt.timedelta(minutes=5),
+    ]
+    now = dt.datetime(2026, 12, 16, 12, 0, tzinfo=UTC).timestamp()
+
+    with pytest.raises(CandleNormalizationError, match="gap"):
+        normalize_candles(_rows_at_times(stamps), "5min", now=now)
+
+
+@pytest.mark.parametrize("timeframe", ["1M", "1month"])
+def test_gold_monthly_bars_use_calendar_month_close(timeframe):
+    baghdad = dt.timezone(dt.timedelta(hours=3))
+    rows = [
+        {
+            "datetime": f"2026-{month:02d}-01 00:00:00",
+            "open": "2650",
+            "high": "2652",
+            "low": "2649",
+            "close": "2651",
+            "volume": "10",
+            "volume_source": "exchange_real",
+        }
+        for month in (1, 2, 3)
+    ]
+    before_month_close = dt.datetime(
+        2026, 3, 31, 23, 59, tzinfo=baghdad
+    ).timestamp()
+
+    result = normalize_candles(
+        rows, timeframe, now=before_month_close
+    )
+
+    assert len(result) == 2
+    from gold_bot.risk_engine import check_candle_freshness
+
+    # The current March bar is still forming one minute before the Baghdad
+    # calendar-month boundary, even though 30 elapsed days have passed.
+    forming_rows = result + [rows[2]]
+    fresh, reason = check_candle_freshness(
+        forming_rows, timeframe, now=before_month_close
+    )
+    assert not fresh
+    assert "Unclosed candle" in reason
+
+    month_close = dt.datetime(
+        2026, 4, 1, 0, 0, tzinfo=baghdad
+    ).timestamp()
+    completed = normalize_candles(rows, timeframe, now=month_close)
+
+    assert len(completed) == 3
+    assert check_candle_freshness(
+        completed, timeframe, now=month_close
+    )[0]
