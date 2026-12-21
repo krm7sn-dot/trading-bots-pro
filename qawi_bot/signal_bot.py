@@ -320,6 +320,8 @@ from qawi_bot.pro_analyzer import MegaMarketAnalyzer
 _H4_CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
+    if ADMIN_COMMANDS_ONLY:
+        return []
     if pair in _H4_CACHE and (now - _H4_CACHE[pair][0]) < 1800:
         return _H4_CACHE[pair][1]
     params = urllib.parse.urlencode({
