@@ -7,6 +7,27 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+
+_MARKET_DIAGNOSTICS_READONLY: ContextVar[bool] = ContextVar(
+    "gold_market_diagnostics_readonly", default=False
+)
+
+
+@contextmanager
+def market_diagnostics_readonly_scope():
+    """Temporarily permit Gold market-data reads for the explicit diagnostics CLI.
+
+    This capability is context-local, does not mutate environment/configuration,
+    and never authorizes AI, Telegram, polling, messaging, or order operations.
+    """
+    token = _MARKET_DIAGNOSTICS_READONLY.set(True)
+    try:
+        yield
+    finally:
+        _MARKET_DIAGNOSTICS_READONLY.reset(token)
 
 
 class SafetyGateBlocked(RuntimeError):
@@ -72,7 +93,10 @@ class SafetyGate:
 
     @classmethod
     def require_market_data(cls, environ=None) -> None:
-        cls.require_external_access("market_data_api", environ)
+        if cls.dry_run_enabled(environ) and not _MARKET_DIAGNOSTICS_READONLY.get():
+            raise SafetyGateBlocked(
+                f"Blocked external action 'market_data_api': {cls.ENV_NAME} is enabled."
+            )
 
     @classmethod
     def require_ai_provider(cls, environ=None) -> None:

@@ -52,3 +52,25 @@ def test_admin_polling_requires_explicit_admin_only_mode():
             admin_commands_only=False,
             environ={"UNIFIED_DRY_RUN": "1"},
         )
+
+
+
+def test_market_diagnostics_scope_allows_market_data_only_under_dry_run(monkeypatch):
+    from gold_bot.safety import market_diagnostics_readonly_scope
+
+    monkeypatch.setattr(SafetyGate, "_default_environment", None)
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+
+    with market_diagnostics_readonly_scope():
+        SafetyGate.require_market_data()
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_ai_provider()
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_telegram_send()
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_polling()
+
+    # The capability is revoked automatically on leaving its context.
+    with pytest.raises(SafetyGateBlocked):
+        SafetyGate.require_market_data()
+    assert SafetyGate.dry_run_enabled() is True
