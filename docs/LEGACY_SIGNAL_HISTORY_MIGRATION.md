@@ -11,7 +11,7 @@ The migration tool uses this explicit historical ownership map:
 - Gold: `Zaqora`, `Zaqora_Radar`
 - Forex: `Marshal.Bot`
 
-Unknown bot names, orphaned events, mismatched event ownership, missing schema
+Unknown bot names, orphaned events or evaluation claims, mismatched event ownership, missing schema
 columns, corrupt source databases, or existing destination files block migration.
 
 ## Safe workflow
