@@ -2,12 +2,28 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from typing import Iterator, Mapping
 
 QAWI_DIR = Path(__file__).resolve().parent
 QAWI_ENV_FILE = QAWI_DIR / ".env"
+_ACTIVE_QAWI_ENV: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "qawi_bot_active_environment", default=None
+)
+
+
+@contextmanager
+def engine_environment_scope(environ: Mapping[str, str]) -> Iterator[Mapping[str, str]]:
+    """Temporarily bind an explicit immutable Qawi config snapshot."""
+    snapshot = MappingProxyType(dict(environ))
+    token = _ACTIVE_QAWI_ENV.set(snapshot)
+    try:
+        yield snapshot
+    finally:
+        _ACTIVE_QAWI_ENV.reset(token)
 
 
 def load_qawi_environment(
@@ -38,7 +54,8 @@ def load_qawi_environment(
 def current_engine_environment(name: str | None = None) -> Mapping[str, str]:
     if name not in (None, "forex", "qawi"):
         raise ValueError("Qawi configuration cannot load another engine.")
-    return load_qawi_environment()
+    scoped = _ACTIVE_QAWI_ENV.get()
+    return scoped if scoped is not None else load_qawi_environment()
 
 
 def engine_env_get(

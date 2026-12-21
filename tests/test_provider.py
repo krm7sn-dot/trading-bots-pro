@@ -123,7 +123,7 @@ def test_ai_shadow_engine_setting_matrix(monkeypatch, module_name, prefix, speci
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1" if specific == "0" else "0")
     monkeypatch.setenv(f"{prefix}_AI_SHADOW_ENABLED", specific)
-    module = importlib.import_module(module_name)
+    module = importlib.reload(importlib.import_module(module_name))
     assert module._engine_setting("AI_SHADOW_ENABLED", "0") == expected
 
 

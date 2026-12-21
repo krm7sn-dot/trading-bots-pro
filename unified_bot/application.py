@@ -31,12 +31,23 @@ def _is_admin(update: Update, admin_id: int) -> bool:
 
 
 def _load_engines(gold_config, forex_config) -> SimpleNamespace:
-    # Each engine is imported under its own immutable settings snapshot. No
-    # process-wide environment variables are changed to select engine config.
+    # The aggregator passes each immutable snapshot into a package-local scope.
+    # Neither standalone package imports this aggregator or the other engine.
+    from gold_bot.config import engine_environment_scope as gold_environment_scope
+    from gold_bot.safety import SafetyGate as GoldSafetyGate
+    from qawi_bot.config import engine_environment_scope as qawi_environment_scope
+    from qawi_bot.safety import SafetyGate as QawiSafetyGate
+
     with engine_environment_scope(gold_config):
-        gold = importlib.import_module("gold_bot.gold_bot")
+        with gold_environment_scope(gold_config.values):
+            GoldSafetyGate.configure_environment(gold_config.values)
+            gold = importlib.import_module("gold_bot.gold_bot")
+
     with engine_environment_scope(forex_config):
-        forex = importlib.import_module("qawi_bot.signal_bot")
+        with qawi_environment_scope(forex_config.values):
+            QawiSafetyGate.configure_environment(forex_config.values)
+            forex = importlib.import_module("qawi_bot.signal_bot")
+
     return SimpleNamespace(gold=gold, forex=forex)
 
 

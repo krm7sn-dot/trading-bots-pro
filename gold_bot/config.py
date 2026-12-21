@@ -2,12 +2,28 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from typing import Iterator, Mapping
 
 GOLD_DIR = Path(__file__).resolve().parent
 GOLD_ENV_FILE = GOLD_DIR / ".env"
+_ACTIVE_GOLD_ENV: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "gold_bot_active_environment", default=None
+)
+
+
+@contextmanager
+def engine_environment_scope(environ: Mapping[str, str]) -> Iterator[Mapping[str, str]]:
+    """Temporarily bind an explicit immutable Gold config snapshot."""
+    snapshot = MappingProxyType(dict(environ))
+    token = _ACTIVE_GOLD_ENV.set(snapshot)
+    try:
+        yield snapshot
+    finally:
+        _ACTIVE_GOLD_ENV.reset(token)
 
 
 def load_gold_environment(
@@ -37,7 +53,8 @@ def load_gold_environment(
 def current_engine_environment(name: str | None = None) -> Mapping[str, str]:
     if name not in (None, "gold"):
         raise ValueError("Gold configuration cannot load another engine.")
-    return load_gold_environment()
+    scoped = _ACTIVE_GOLD_ENV.get()
+    return scoped if scoped is not None else load_gold_environment()
 
 
 def engine_env_get(
