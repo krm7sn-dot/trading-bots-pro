@@ -16,9 +16,11 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from gold_bot.safety import SafetyGate
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from gold_bot.safety import SafetyGate
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_URL = "https://news.google.com/rss/search?"
 USER_AGENT = "trading-bots-pro-read-only-diagnostics/1.0"
