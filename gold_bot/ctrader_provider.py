@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
-import logging
 import os
 from pathlib import Path
 import subprocess
@@ -111,6 +110,15 @@ def _run_worker(config: CTraderRuntimeConfig, period: str, count: int, *, timeou
         "period": period,
         "count": int(count),
     }
+    child_environment = os.environ.copy()
+    # Do not propagate the refresh token (or unrelated bot/API credentials)
+    # into the disposable worker. It only receives the access credentials
+    # explicitly supplied in the JSON payload above.
+    for secret_name in (
+        "CTRADER_REFRESH_TOKEN", "GOLD_BOT_TOKEN", "BOT_TOKEN",
+        "TD_API_KEY", "TWELVE_DATA_API_KEY", "GEMINI_API_KEY",
+    ):
+        child_environment.pop(secret_name, None)
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "gold_bot.ctrader_provider", "--worker"],
@@ -119,6 +127,7 @@ def _run_worker(config: CTraderRuntimeConfig, period: str, count: int, *, timeou
             capture_output=True,
             timeout=timeout,
             cwd=str(_REPOSITORY_ROOT),
+            env=child_environment,
             check=False,
         )
     except subprocess.TimeoutExpired:
