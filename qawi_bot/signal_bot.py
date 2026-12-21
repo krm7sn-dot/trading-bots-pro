@@ -546,11 +546,11 @@ def timeframes_reply_keyboard(pair: str = DEFAULT_PAIR) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
+        if update.message:
+            await update.message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
         return
+    message = update.message
     if not message:
         return
     if ADMIN_COMMANDS_ONLY:
@@ -567,9 +567,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if ADMIN_COMMANDS_ONLY:
-        return
     if not is_admin(update):
+        return
+    if ADMIN_COMMANDS_ONLY:
         return
     if not update.message or not update.message.sticker:
         return
@@ -742,9 +742,9 @@ def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tupl
     return found[0][0], found[0][1], found
 
 async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if ADMIN_COMMANDS_ONLY:
-        return
     if not is_admin(update):
+        return
+    if ADMIN_COMMANDS_ONLY:
         return
     SafetyGate.require_telegram_send()
     if not update.message or not update.message.photo:
@@ -853,9 +853,9 @@ def save_otc(data: dict[str, list[float]]) -> None:
 OTC_MANUAL: dict[str, list[float]] = load_otc()
 
 async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if ADMIN_COMMANDS_ONLY:
-        return
     if not is_admin(update):
+        return
+    if ADMIN_COMMANDS_ONLY:
         return
     SafetyGate.require_telegram_send()
     if not update.message or not update.message.text:
@@ -975,11 +975,11 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        if update.message:
+            await update.message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
         return
+    message = update.message
     if not message:
         return
     risk_valid, risk_reason = validate_risk_config(tuple(PAIRS))
@@ -1002,11 +1002,11 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        if update.message:
+            await update.message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
         return
+    message = update.message
     if not message:
         return
     grouped, last5 = fetch_stats_snapshot()
