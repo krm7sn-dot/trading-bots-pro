@@ -18,12 +18,28 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 from typing import Any
+from collections.abc import Mapping
 
 from gold_bot.safety import SafetyGate
 
 
 _TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 _DIAGNOSTIC_GET_SCOPE: ContextVar[bool] = ContextVar("diagnostic_get_scope", default=False)
+
+
+_PROVIDER_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "gold_provider_environment", default=None
+)
+
+
+@contextmanager
+def provider_environment_scope(environ: Mapping[str, str]):
+    """Apply an immutable caller config snapshot to provider SafetyGate checks."""
+    token = _PROVIDER_ENVIRONMENT.set(environ)
+    try:
+        yield
+    finally:
+        _PROVIDER_ENVIRONMENT.reset(token)
 
 
 @contextmanager
@@ -278,7 +294,7 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
         SafetyGate.require_ai_provider()
     elif provider == "twelve_data":
         if not _diagnostic_get_allowed(provider, request):
-            SafetyGate.require_market_data()
+            SafetyGate.require_market_data(environ=_PROVIDER_ENVIRONMENT.get())
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
@@ -289,7 +305,9 @@ def request_bytes(provider: str, request: urllib.request.Request, *, timeout: fl
     if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
     if not _diagnostic_get_allowed(provider, request):
-        SafetyGate.require_external_access("external_http")
+        SafetyGate.require_external_access(
+            "external_http", environ=_PROVIDER_ENVIRONMENT.get()
+        )
     return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
 
 
