@@ -100,16 +100,22 @@ def _update(user_id=77, *, message=None, callback=None):
 
 
 def _build_admin_only_app():
+    from unified_bot.safety import SafetyGate
+
+    previous_environment = SafetyGate._default_environment
     engines = _engines()
-    app = build_application(
-        token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
-        admin_id=77,
-        engines=engines,
-        environ={
-            "UNIFIED_DRY_RUN": "1",
-            "ADMIN_COMMANDS_ONLY": "1",
-        },
-    )
+    try:
+        app = build_application(
+            token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+            admin_id=77,
+            engines=engines,
+            environ={
+                "UNIFIED_DRY_RUN": "1",
+                "ADMIN_COMMANDS_ONLY": "1",
+            },
+        )
+    finally:
+        SafetyGate.configure_environment(previous_environment)
     return app, engines
 
 
