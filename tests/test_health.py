@@ -102,7 +102,7 @@ def test_health_command_is_admin_only(monkeypatch, module_name):
     monkeypatch.setattr(module, "is_admin", lambda update: False)
     asyncio.run(module.health_cmd(Update(), None))
     assert len(sent) == 1
-    assert "المسؤول" in sent[0]
+    assert "⛔" in sent[0]
 
 
 def test_health_report_explains_invalid_risk_configuration_without_raw_details(tmp_path):
