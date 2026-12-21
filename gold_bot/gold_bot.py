@@ -918,7 +918,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lines.append(format_daily_risk_report(daily_risk, "Zaqora Gold"))
     await message.reply_text("\n".join(lines).replace("**", ""))
 
-def admin_only_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def admin_only_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     if not message:
         return
