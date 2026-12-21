@@ -511,9 +511,9 @@ def gold_outbox_messages(chat_id: int, sig: str, report: str):
 PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_COMMANDS_ONLY:
-        return
     if not is_admin(update):
+        return
+    if ADMIN_COMMANDS_ONLY:
         return
     if TELEGRAM_POLLING_ONLY and (not update.message or not update.message.text):
         return
@@ -748,11 +748,11 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
+        if update.message:
+            await update.message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
         return
+    message = update.message
     if not message:
         return
     if ADMIN_COMMANDS_ONLY:
@@ -839,14 +839,16 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        if update.message:
+            await update.message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
         return
+    message = update.message
     if not message:
         return
-    if TELEGRAM_POLLING_ONLY and not ADMIN_COMMANDS_ONLY:
+    if ADMIN_COMMANDS_ONLY:
+        pass
+    elif TELEGRAM_POLLING_ONLY:
         await update.message.reply_text(
             "🟢 Zaqora Gold — Telegram polling-only\n"
             "• Telegram: يعمل\n• السوق وواجهات البيانات: غير مستخدمة\n"
@@ -875,11 +877,11 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message = update.effective_message
     if not is_admin(update):
-        if message:
-            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        if update.message:
+            await update.message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
         return
+    message = update.message
     if not message:
         return
     grouped, last5 = fetch_stats_snapshot()
@@ -952,7 +954,7 @@ def register_handlers(app) -> None:
     ))
 
 
-if __name__ == "__main__":
+def main() -> None:
     _configure_standalone_safety()
     if ADMIN_COMMANDS_ONLY:
         if not _unified_dry_run_enabled():
@@ -961,7 +963,7 @@ if __name__ == "__main__":
         raise SystemExit("TELEGRAM_POLLING_ONLY requires UNIFIED_DRY_RUN=1.")
     elif _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY:
         print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
-        raise SystemExit(0)
+        return
     if not BOT_TOKEN:
         raise SystemExit("GOLD_BOT_TOKEN is missing. Set the dedicated token in gold_bot/.env.")
     if not ADMIN_ID:
@@ -981,3 +983,7 @@ if __name__ == "__main__":
             "while market analysis, signal generation, workers, scanner, and broadcast remain disabled."
         )
     app.run_polling(drop_pending_updates=False)
+
+
+if __name__ == "__main__":
+    main()
