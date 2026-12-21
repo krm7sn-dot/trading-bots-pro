@@ -17,32 +17,45 @@ _ENGINE_PREFIX = "GOLD"
 _ENGINE_ENV = current_engine_environment("gold")
 
 
-def _engine_setting(name: str, default: str = "") -> str:
-    """Read this engine's immutable settings snapshot."""
+def _engine_setting(
+    name: str, default: str = "", environ=None
+) -> str:
+    """Read settings from an explicit snapshot or this engine's runtime snapshot."""
+    env = environ if environ is not None else _ENGINE_ENV
     key = f"{_ENGINE_PREFIX}_{name}"
-    if key in _ENGINE_ENV:
-        return str(_ENGINE_ENV[key])
-    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
+    if key in env:
+        return str(env[key])
+    if env.get("ZAQORA_UNIFIED_MODE") == "1":
         return default
-    return engine_env_get(name, default, _ENGINE_ENV)
+    return engine_env_get(name, default, env)
 
 
-def _risk_costs_json() -> str:
+def _risk_costs_json(environ=None) -> str:
     """Prefer Gold-scoped costs while retaining the legacy Gold env key."""
-    specific = _ENGINE_ENV.get("GOLD_RISK_COSTS_JSON")
+    env = environ if environ is not None else _ENGINE_ENV
+    specific = env.get("GOLD_RISK_COSTS_JSON")
     if specific is not None and str(specific).strip():
         return str(specific)
-    legacy = _ENGINE_ENV.get("RISK_COSTS_JSON")
+    legacy = env.get("RISK_COSTS_JSON")
     if legacy is not None and str(legacy).strip():
         return str(legacy)
     return "{}"
 
 
-def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
-    """Validate risk limits and broker costs before enabling directional signals."""
+def validate_risk_config(
+    required_symbols: tuple[str, ...] = (), *, environ=None
+) -> tuple[bool, str]:
+    """Validate risk limits and broker costs before enabling directional signals.
+
+    The optional environ argument supports isolated diagnostic snapshots without
+    mutating or changing the bot's runtime environment.
+    """
     try:
-        limit = float(_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
-        raw = _risk_costs_json()
+        limit = float(
+            _engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0", environ)
+            or "2.0"
+        )
+        raw = _risk_costs_json(environ)
         costs = json.loads(raw)
         if not math.isfinite(limit) or limit <= 0 or not isinstance(costs, dict):
             raise ValueError("invalid risk limit or costs object")
