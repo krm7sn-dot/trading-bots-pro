@@ -2,6 +2,7 @@ from unified_bot.config import current_engine_environment, engine_env_get
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
+from unified_bot.market_data import normalize_candles, CandleNormalizationError
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.atomic_json import atomic_write_json
@@ -326,7 +327,11 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
     data = request_json("twelve_data", request, timeout=8)
     if "values" not in data or len(data["values"]) < 20:
         return []
-    candles = list(reversed(data["values"]))
+    try:
+        candles = normalize_candles(data["values"], "4h")
+    except CandleNormalizationError as exc:
+        logging.warning("Forex H4 candle payload rejected (%s)", type(exc).__name__)
+        return []
     _H4_CACHE[pair] = (now, candles)
     return candles
 
@@ -369,7 +374,10 @@ def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
     if "values" not in data or len(data["values"]) < 62:
         return "WAIT", data.get("message", "تعذر جلب شموع كافية حالياً.")
 
-    candles_ltf = list(reversed(data["values"]))
+    try:
+        candles_ltf = normalize_candles(data["values"], api_interval)
+    except CandleNormalizationError as exc:
+        return "WAIT", "⛔ Zaqora FX: بيانات الشموع غير صالحة (" + type(exc).__name__ + ")."
     fresh, freshness_reason = check_candle_freshness(candles_ltf, api_interval)
     if not fresh:
         return "WAIT", "⛔ Zaqora FX: " + freshness_reason
