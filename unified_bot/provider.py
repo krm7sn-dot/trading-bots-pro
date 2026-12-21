@@ -7,6 +7,8 @@ failures. It never logs credentials or request payloads.
 from __future__ import annotations
 
 from concurrent.futures import Future
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -20,6 +22,31 @@ from unified_bot.safety import SafetyGate
 
 
 _TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+_DIAGNOSTIC_GET_SCOPE: ContextVar[bool] = ContextVar("diagnostic_get_scope", default=False)
+
+
+@contextmanager
+def diagnostic_readonly_get_scope():
+    """Temporarily authorize only GET requests to Twelve Data and the USD calendar.
+
+    This context-local capability does not modify UNIFIED_DRY_RUN, process
+    environment, or SafetyGate configuration. It is intentionally unavailable
+    to Gemini, Telegram, order execution, and all non-GET requests.
+    """
+    token = _DIAGNOSTIC_GET_SCOPE.set(True)
+    try:
+        yield
+    finally:
+        _DIAGNOSTIC_GET_SCOPE.reset(token)
+
+
+def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> bool:
+    return (
+        _DIAGNOSTIC_GET_SCOPE.get()
+        and provider in {"twelve_data", "economic_calendar"}
+        and request.get_method().upper() == "GET"
+        and request.data is None
+    )
 
 
 def _counts_toward_provider_circuit(exc: BaseException) -> bool:
@@ -199,7 +226,8 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
     if provider == "gemini":
         SafetyGate.require_ai_provider()
     elif provider == "twelve_data":
-        SafetyGate.require_market_data()
+        if not _diagnostic_get_allowed(provider, request):
+            SafetyGate.require_market_data()
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
@@ -209,7 +237,8 @@ def request_bytes(provider: str, request: urllib.request.Request, *, timeout: fl
     """Fetch a non-JSON response through the guarded shared coordinator."""
     if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
-    SafetyGate.require_external_access("external_http")
+    if not _diagnostic_get_allowed(provider, request):
+        SafetyGate.require_external_access("external_http")
     return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
 
 
