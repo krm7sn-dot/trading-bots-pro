@@ -21,7 +21,9 @@ def test_cli_requires_explicit_confirmation_before_any_provider_access(monkeypat
     module = load_tool()
     monkeypatch.setattr(module, "run_diagnostic",
                         lambda: (_ for _ in ()).throw(AssertionError("must not run")))
-    assert module.main([]) == 2
+    with pytest.raises(SystemExit) as exc:
+        module.main([])
+    assert exc.value.code == 2
     assert "--confirm-read-only" in capsys.readouterr().err
 
 
@@ -36,10 +38,10 @@ def test_provider_scope_allows_only_get_for_two_data_providers(monkeypatch):
     from unified_bot import provider
     from unified_bot.safety import SafetyGateBlocked
 
-    get_td = urllib.request.Request("https://example.invalid/data", method="GET")
-    get_calendar = urllib.request.Request("https://example.invalid/calendar", method="GET")
-    post_td = urllib.request.Request("https://example.invalid/data", data=b"x", method="POST")
-    get_gemini = urllib.request.Request("https://example.invalid/gemini", method="GET")
+    get_td = urllib.request.Request("https://api.twelvedata.com/time_series", method="GET")
+    get_calendar = urllib.request.Request("https://nfs.faireconomy.media/ff_calendar_thisweek.json", method="GET")
+    post_td = urllib.request.Request("https://api.twelvedata.com/time_series", data=b"x", method="POST")
+    get_gemini = urllib.request.Request("https://generativelanguage.googleapis.com/gemini", method="GET")
     wrong_host = urllib.request.Request("https://evil.example/time_series", method="GET")
     wrong_path = urllib.request.Request("https://api.twelvedata.com/other", method="GET")
 
