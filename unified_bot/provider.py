@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Any
 
 from unified_bot.safety import SafetyGate
@@ -41,9 +42,25 @@ def diagnostic_readonly_get_scope():
 
 
 def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> bool:
+    expected_hosts = {
+        "twelve_data": "api.twelvedata.com",
+        "economic_calendar": "nfs.faireconomy.media",
+    }
+    try:
+        parsed = urlsplit(request.full_url)
+        host_is_valid = (
+            parsed.scheme == "https"
+            and parsed.hostname == expected_hosts.get(provider)
+            and parsed.port in (None, 443)
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except ValueError:
+        host_is_valid = False
     return (
         _DIAGNOSTIC_GET_SCOPE.get()
-        and provider in {"twelve_data", "economic_calendar"}
+        and host_is_valid
+        and provider in expected_hosts
         and request.get_method().upper() == "GET"
         and request.data is None
     )
