@@ -57,6 +57,20 @@ class SafetyGate:
         cls.require_external_access("telegram_polling", environ)
 
     @classmethod
+    def require_admin_polling(
+        cls, *, admin_commands_only: bool, environ=None
+    ) -> None:
+        """Permit Telegram polling only for the restricted admin-only dry-run UI."""
+        if not admin_commands_only:
+            raise SafetyGateBlocked(
+                "Blocked admin polling: ADMIN_COMMANDS_ONLY must be enabled."
+            )
+        if not cls.dry_run_enabled(environ):
+            raise SafetyGateBlocked(
+                "Blocked admin polling: UNIFIED_DRY_RUN must remain enabled."
+            )
+
+    @classmethod
     def require_market_data(cls, environ=None) -> None:
         cls.require_external_access("market_data_api", environ)
 

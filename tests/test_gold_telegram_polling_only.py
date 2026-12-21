@@ -6,10 +6,10 @@ SOURCE = (ROOT / "gold_bot" / "gold_bot.py").read_text(encoding="utf-8")
 
 
 def test_polling_only_requires_dry_run_and_does_not_start_workers():
-    main = SOURCE[SOURCE.index('if __name__ == "__main__":'):]
-    assert 'if TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled()' in main
-    assert 'if _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY' in main
-    assert 'if not TELEGRAM_POLLING_ONLY:\n        SafetyGate.require_polling()' in main
+    main = SOURCE[SOURCE.index("def main() -> None:"):SOURCE.index('if __name__ == "__main__":')]
+    assert 'elif TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled()' in main
+    assert 'elif _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY' in main
+    assert 'elif not TELEGRAM_POLLING_ONLY:\n        SafetyGate.require_polling()' in main
     post_init = SOURCE[SOURCE.index("async def post_init"):SOURCE.index("async def post_shutdown")]
     assert 'if _unified_dry_run_enabled()' in post_init
     assert 'start_tracker()' in post_init
