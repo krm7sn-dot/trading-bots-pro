@@ -101,7 +101,7 @@ def check_candle_freshness(
     interval = TF_SECONDS.get(str(timeframe))
     if interval is None:
         return False, "Unsupported timeframe for freshness validation."
-    if not isinstance(candles, list) or not candles:
+    if not isinstance(candles, list) or len(candles) < 2:
         return False, "Not enough candles to verify the last closed bar."
 
     try:
