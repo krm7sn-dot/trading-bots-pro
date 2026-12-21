@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from gold_bot.safety import SafetyGate
+from gold_bot.market_data_provider import fetch_preferred_gold_candles
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_URL = "https://news.google.com/rss/search?"
 USER_AGENT = "trading-bots-pro-read-only-diagnostics/1.0"
@@ -201,8 +202,6 @@ def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=Non
     now = dt.datetime.now(dt.timezone.utc).timestamp()
     # Reuse the exact Gold runtime route: cTrader Primary, Twelve Data
     # Fallback. The caller must pass the explicit read-only SafetyGate first.
-    from gold_bot.market_data_provider import fetch_preferred_gold_candles
-
     lower = fetch_preferred_gold_candles(timeframe, 80, environ=os.environ)
     higher = fetch_preferred_gold_candles("4h", 80, environ=os.environ)
     if not lower or not higher:
