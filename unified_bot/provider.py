@@ -43,14 +43,16 @@ def diagnostic_readonly_get_scope():
 
 def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> bool:
     expected_hosts = {
-        "twelve_data": "api.twelvedata.com",
-        "economic_calendar": "nfs.faireconomy.media",
+        "twelve_data": ("api.twelvedata.com", "/time_series"),
+        "economic_calendar": ("nfs.faireconomy.media", "/ff_calendar_thisweek.json"),
     }
     try:
         parsed = urlsplit(request.full_url)
         host_is_valid = (
             parsed.scheme == "https"
-            and parsed.hostname == expected_hosts.get(provider)
+            and provider in expected_hosts
+            and parsed.hostname == expected_hosts[provider][0]
+            and parsed.path == expected_hosts[provider][1]
             and parsed.port in (None, 443)
             and parsed.username is None
             and parsed.password is None
