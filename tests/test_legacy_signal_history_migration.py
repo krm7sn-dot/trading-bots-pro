@@ -122,3 +122,28 @@ def test_existing_target_is_never_overwritten(tmp_path):
         raise AssertionError("Existing target must block migration")
     assert gold.read_bytes() == b"do not overwrite"
     assert not forex.exists()
+
+
+
+def test_orphaned_evaluation_claim_refuses_migration(tmp_path):
+    source = tmp_path / "legacy.sqlite3"
+    gold = tmp_path / "gold.sqlite3"
+    forex = tmp_path / "forex.sqlite3"
+    _make_source(source)
+    conn = sqlite3.connect(source)
+    conn.execute(
+        "INSERT INTO signal_evaluation_claims(signal_id, owner, lease_until) "
+        "VALUES (?, ?, ?)",
+        (999, "orphan-worker", 999999),
+    )
+    conn.commit()
+    conn.close()
+
+    try:
+        migration.migrate(source, gold, forex, apply=True)
+    except ValueError as exc:
+        assert "evaluation claims" in str(exc)
+    else:
+        raise AssertionError("Orphaned evaluation claim must block migration")
+    assert not gold.exists()
+    assert not forex.exists()
