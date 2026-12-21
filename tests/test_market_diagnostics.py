@@ -129,6 +129,7 @@ def test_read_only_diagnostic_response_size_is_bounded_without_leaking_url():
     with pytest.raises(module.DiagnosticError, match="size limit"):
         module._read_url(
             "https://provider.invalid/path?apikey=secret",
+            provider="Economic calendar",
             opener=lambda request, timeout: Response(),
         )
 
