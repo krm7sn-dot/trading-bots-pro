@@ -81,7 +81,7 @@ def test_non_admin_is_rejected_by_all_three_allowed_commands(bot):
         update = FakeUpdate(999999, message)
         run(handler(update, SimpleNamespace(user_data={})))
         assert len(message.replies) == 1
-        assert "المسؤول" in message.replies[0][0] or "خاص" in message.replies[0][0]
+        assert "متاح" in message.replies[0][0] or "خاص" in message.replies[0][0]
 
 
 def test_admin_start_exposes_no_analysis_keyboard(bot):
