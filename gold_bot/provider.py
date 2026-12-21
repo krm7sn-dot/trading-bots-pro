@@ -308,7 +308,7 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
 
 def request_bytes(provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
     """Fetch a non-JSON response through the guarded shared coordinator."""
-    if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
+    if provider not in {"twelve_data", "economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
     if not _diagnostic_get_allowed(provider, request):
         environment = _PROVIDER_ENVIRONMENT.get()
