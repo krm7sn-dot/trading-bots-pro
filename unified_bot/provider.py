@@ -7,6 +7,8 @@ failures. It never logs credentials or request payloads.
 from __future__ import annotations
 
 from concurrent.futures import Future
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -14,12 +16,56 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Any
 
 from unified_bot.safety import SafetyGate
 
 
 _TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+_DIAGNOSTIC_GET_SCOPE: ContextVar[bool] = ContextVar("diagnostic_get_scope", default=False)
+
+
+@contextmanager
+def diagnostic_readonly_get_scope():
+    """Temporarily authorize only GET requests to Twelve Data and the USD calendar.
+
+    This context-local capability does not modify UNIFIED_DRY_RUN, process
+    environment, or SafetyGate configuration. It is intentionally unavailable
+    to Gemini, Telegram, order execution, and all non-GET requests.
+    """
+    token = _DIAGNOSTIC_GET_SCOPE.set(True)
+    try:
+        yield
+    finally:
+        _DIAGNOSTIC_GET_SCOPE.reset(token)
+
+
+def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> bool:
+    expected_hosts = {
+        "twelve_data": ("api.twelvedata.com", "/time_series"),
+        "economic_calendar": ("nfs.faireconomy.media", "/ff_calendar_thisweek.json"),
+    }
+    try:
+        parsed = urlsplit(request.full_url)
+        host_is_valid = (
+            parsed.scheme == "https"
+            and provider in expected_hosts
+            and parsed.hostname == expected_hosts[provider][0]
+            and parsed.path == expected_hosts[provider][1]
+            and parsed.port in (None, 443)
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except ValueError:
+        host_is_valid = False
+    return (
+        _DIAGNOSTIC_GET_SCOPE.get()
+        and host_is_valid
+        and provider in expected_hosts
+        and request.get_method().upper() == "GET"
+        and request.data is None
+    )
 
 
 def _counts_toward_provider_circuit(exc: BaseException) -> bool:
@@ -199,7 +245,8 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
     if provider == "gemini":
         SafetyGate.require_ai_provider()
     elif provider == "twelve_data":
-        SafetyGate.require_market_data()
+        if not _diagnostic_get_allowed(provider, request):
+            SafetyGate.require_market_data()
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
@@ -209,7 +256,8 @@ def request_bytes(provider: str, request: urllib.request.Request, *, timeout: fl
     """Fetch a non-JSON response through the guarded shared coordinator."""
     if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
-    SafetyGate.require_external_access("external_http")
+    if not _diagnostic_get_allowed(provider, request):
+        SafetyGate.require_external_access("external_http")
     return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
 
 
