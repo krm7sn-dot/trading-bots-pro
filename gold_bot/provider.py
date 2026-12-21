@@ -294,7 +294,11 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
         SafetyGate.require_ai_provider()
     elif provider == "twelve_data":
         if not _diagnostic_get_allowed(provider, request):
-            SafetyGate.require_market_data(environ=_PROVIDER_ENVIRONMENT.get())
+            environment = _PROVIDER_ENVIRONMENT.get()
+            if environment is None:
+                SafetyGate.require_market_data()
+            else:
+                SafetyGate.require_market_data(environ=environment)
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
@@ -305,9 +309,11 @@ def request_bytes(provider: str, request: urllib.request.Request, *, timeout: fl
     if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
     if not _diagnostic_get_allowed(provider, request):
-        SafetyGate.require_external_access(
-            "external_http", environ=_PROVIDER_ENVIRONMENT.get()
-        )
+        environment = _PROVIDER_ENVIRONMENT.get()
+        if environment is None:
+            SafetyGate.require_external_access("external_http")
+        else:
+            SafetyGate.require_external_access("external_http", environ=environment)
     return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
 
 
