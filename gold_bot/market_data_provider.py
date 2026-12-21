@@ -1,0 +1,114 @@
+"""Gold candle routing: cTrader Primary, Twelve Data Fallback, fail closed."""
+from __future__ import annotations
+
+import logging
+import urllib.parse
+import urllib.request
+from typing import Mapping
+
+from gold_bot.config import current_engine_environment
+from gold_bot.ctrader_provider import fetch_ctrader_trendbars
+from gold_bot.market_data import normalize_candles, CandleNormalizationError
+from gold_bot.provider import request_json
+from gold_bot.risk_engine import check_candle_freshness
+
+
+class CandleProviderRejected(ValueError):
+    """Provider candles failed normalization, quality, or freshness checks."""
+
+
+def _normalize_and_check(raw: list[dict], timeframe: str, *, now: float | None = None) -> list[dict]:
+    try:
+        candles = normalize_candles(raw, timeframe, now=now)
+    except CandleNormalizationError as exc:
+        raise CandleProviderRejected(f"candle normalization failed: {exc}") from None
+    if len(candles) < 10:
+        raise CandleProviderRejected(f"insufficient closed candles ({len(candles)}).")
+    fresh, reason = check_candle_freshness(candles, timeframe, now=now)
+    if not fresh:
+        raise CandleProviderRejected(reason)
+    return candles
+
+
+def _fetch_twelve_data(timeframe: str, outputsize: int, *, environ: Mapping[str, str]) -> list[dict]:
+    api_key = str(environ.get("TD_API_KEY") or environ.get("TWELVE_DATA_API_KEY") or "").strip()
+    if not api_key:
+        raise ValueError("Twelve Data fallback key is not configured.")
+    query = urllib.parse.urlencode({
+        "symbol": "XAU/USD",
+        "interval": timeframe,
+        "outputsize": int(outputsize),
+        "apikey": api_key,
+        "timezone": "Asia/Baghdad",
+    })
+    request = urllib.request.Request(
+        "https://api.twelvedata.com/time_series?" + query,
+        headers={"User-Agent": "Zaqora-Gold/read-only-market-data"},
+    )
+    payload = request_json("twelve_data", request, timeout=10)
+    values = payload.get("values") if isinstance(payload, dict) else None
+    if not isinstance(values, list) or len(values) < 10:
+        raise ValueError("Twelve Data returned fewer than 10 candles.")
+    # The feed is deliberately marked non-real-volume. normalize_candles
+    # preserves the provenance but zeros its volume for Volume Profile safety.
+    return [{**item, "volume_source": "twelve_data"} for item in values if isinstance(item, dict)]
+
+
+def volume_profile_enabled(candles: list[dict]) -> bool:
+    """Volume Profile requires real provider/exchange volume, never tick or CFD volume."""
+    real_sources = {"real", "provider_real", "exchange_real", "tick_real"}
+    return bool(candles) and all(
+        item.get("volume_source") in real_sources and float(item.get("volume") or 0) > 0
+        for item in candles
+    )
+
+
+def fetch_preferred_gold_candles(
+    timeframe: str,
+    outputsize: int = 70,
+    *,
+    environ: Mapping[str, str] | None = None,
+    now: float | None = None,
+    admin_commands_only: bool = False,
+    ctrader_fetcher=None,
+    fallback_fetcher=None,
+) -> list[dict]:
+    """Return one complete validated candle set; never blend providers."""
+    if admin_commands_only:
+        return []
+    env = environ if environ is not None else current_engine_environment("gold")
+    primary = ctrader_fetcher or fetch_ctrader_trendbars
+    fallback = fallback_fetcher or _fetch_twelve_data
+
+    try:
+        raw_primary = primary(timeframe, int(outputsize), environ=env)
+        candles = _normalize_and_check(raw_primary, timeframe, now=now)
+        provider = "ctrader"
+        for item in candles:
+            item["data_provider"] = provider
+        logging.debug("Gold market data accepted from cTrader Primary (%s).", timeframe)
+        return candles
+    except Exception as primary_error:
+        # Never log URLs, payloads, exception strings from transport layers,
+        # or credentials. The error class plus fixed stage is sufficient.
+        logging.warning(
+            "Gold cTrader Primary rejected (%s); attempting Twelve Data Fallback.",
+            type(primary_error).__name__,
+        )
+
+    try:
+        raw_fallback = fallback(timeframe, int(outputsize), environ=env)
+        candles = _normalize_and_check(raw_fallback, timeframe, now=now)
+        for item in candles:
+            item["data_provider"] = "twelve_data"
+        logging.warning(
+            "Gold market data accepted from Twelve Data Fallback (%s); Volume Profile remains disabled.",
+            timeframe,
+        )
+        return candles
+    except Exception as fallback_error:
+        logging.error(
+            "Gold candle providers unavailable: cTrader Primary and Twelve Data Fallback failed (%s).",
+            type(fallback_error).__name__,
+        )
+        return []
