@@ -167,20 +167,25 @@ def test_admin_mode_ignores_callbacks_and_media_without_writes(bot, monkeypatch)
 
 
 def test_admin_only_polling_gate_requires_dry_run_and_explicit_mode():
-    from unified_bot.safety import SafetyGate, SafetyGateBlocked
+    from gold_bot.safety import SafetyGate as GoldSafetyGate, SafetyGateBlocked as GoldBlocked
+    from qawi_bot.safety import SafetyGate as QawiSafetyGate, SafetyGateBlocked as QawiBlocked
 
-    SafetyGate.require_admin_polling(
-        admin_commands_only=True, environ={"UNIFIED_DRY_RUN": "1"}
-    )
-    with pytest.raises(SafetyGateBlocked):
-        SafetyGate.require_admin_polling(
-            admin_commands_only=True, environ={"UNIFIED_DRY_RUN": "0"}
+    assert GoldSafetyGate is not QawiSafetyGate
+    for gate, blocked in (
+        (GoldSafetyGate, GoldBlocked),
+        (QawiSafetyGate, QawiBlocked),
+    ):
+        gate.require_admin_polling(
+            admin_commands_only=True, environ={"UNIFIED_DRY_RUN": "1"}
         )
-    with pytest.raises(SafetyGateBlocked):
-        SafetyGate.require_admin_polling(
-            admin_commands_only=False, environ={"UNIFIED_DRY_RUN": "1"}
-        )
-
+        with pytest.raises(blocked):
+            gate.require_admin_polling(
+                admin_commands_only=True, environ={"UNIFIED_DRY_RUN": "0"}
+            )
+        with pytest.raises(blocked):
+            gate.require_admin_polling(
+                admin_commands_only=False, environ={"UNIFIED_DRY_RUN": "1"}
+            )
 
 def test_admin_only_unknown_commands_are_rejected_for_admin_and_non_admin(bot):
     _, module = bot

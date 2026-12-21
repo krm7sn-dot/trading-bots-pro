@@ -13,10 +13,10 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from unified_bot.config import current_engine_environment, engine_env_get
-from unified_bot.safety import SafetyGate
-from unified_bot.provider import request_json
-from unified_bot.outbox import enqueue_in_transaction, init_outbox
+from qawi_bot.config import current_engine_environment, engine_env_get
+from qawi_bot.safety import SafetyGate
+from qawi_bot.provider import request_json
+from qawi_bot.outbox import enqueue_in_transaction, init_outbox
 
 _PROJECT_DIR = Path(__file__).resolve().parent
 

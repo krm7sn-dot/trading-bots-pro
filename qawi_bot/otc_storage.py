@@ -54,6 +54,6 @@ def save_otc_data(path: str | Path, data: dict[str, list[float]]) -> None:
             parsed.append(number)
         normalized[pair] = parsed[-60:]
 
-    from unified_bot.atomic_json import atomic_write_json
+    from qawi_bot.atomic_json import atomic_write_json
 
     atomic_write_json(path, normalized, indent=None, separators=(",", ":"))

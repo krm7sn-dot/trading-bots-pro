@@ -296,7 +296,9 @@ def test_forex_market_ai_uses_qawi_setting_in_unified_mode(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
     monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "1")
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
-    module = importlib.import_module("qawi_bot.signal_bot")
+    importlib.reload(importlib.import_module("qawi_bot.config"))
+    importlib.reload(importlib.import_module("qawi_bot.ai_validator"))
+    module = importlib.reload(importlib.import_module("qawi_bot.signal_bot"))
     monkeypatch.setattr(module, "ADMIN_COMMANDS_ONLY", False)
     calls = {}
 

@@ -10,7 +10,7 @@ import datetime as dt
 import json
 import math
 import os
-from unified_bot.config import current_engine_environment, engine_env_get
+from qawi_bot.config import current_engine_environment, engine_env_get
 import sqlite3
 
 _ENGINE_PREFIX = "QAWI"

@@ -64,8 +64,8 @@ def test_risk_engine_rejects_bad_rows_and_incomplete_cost_config(module_name, mo
 def test_risk_config_validation_requires_costs_for_requested_symbols(module_name, prefix, monkeypatch):
     import importlib
 
-    risk = importlib.import_module(module_name)
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
+    risk = importlib.reload(importlib.import_module(module_name))
     monkeypatch.setenv(f"{prefix}_RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
     monkeypatch.setenv(f"{prefix}_RISK_COSTS_JSON", "{}")
     valid, reason = risk.validate_risk_config(("EUR/USD",))
@@ -76,6 +76,9 @@ def test_risk_config_validation_requires_costs_for_requested_symbols(module_name
         f"{prefix}_RISK_COSTS_JSON",
         '{"EUR/USD":{"spread_price":0.0001,"commission_bps_round_turn":1}}',
     )
+    # Risk engines intentionally retain an immutable settings snapshot.
+    # Re-import after changing the simulated engine environment.
+    risk = importlib.reload(risk)
     valid, reason = risk.validate_risk_config(("EUR/USD",))
     assert valid is True
 

@@ -14,9 +14,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from gold_bot.config import current_engine_environment, engine_env_get
-from unified_bot.safety import SafetyGate
+from gold_bot.safety import SafetyGate
 from gold_bot.provider import request_json
-from unified_bot.outbox import enqueue_in_transaction, init_outbox
+from gold_bot.outbox import enqueue_in_transaction, init_outbox
 
 _PROJECT_DIR = Path(__file__).resolve().parent
 

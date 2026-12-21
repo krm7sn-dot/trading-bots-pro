@@ -295,10 +295,17 @@ def test_risk_and_ai_settings_are_namespaced_in_unified_mode(monkeypatch):
     monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "0")
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
 
-    from gold_bot.risk_engine import _engine_setting as gold_risk_setting
-    from qawi_bot.risk_engine import _engine_setting as forex_risk_setting
-    from gold_bot.ai_validator import _engine_setting as gold_ai_setting
-    from qawi_bot.ai_validator import _engine_setting as forex_ai_setting
+    import importlib
+
+    gold_risk = importlib.reload(importlib.import_module("gold_bot.risk_engine"))
+    forex_risk = importlib.reload(importlib.import_module("qawi_bot.risk_engine"))
+    gold_ai = importlib.reload(importlib.import_module("gold_bot.ai_validator"))
+    forex_ai = importlib.reload(importlib.import_module("qawi_bot.ai_validator"))
+
+    gold_risk_setting = gold_risk._engine_setting
+    forex_risk_setting = forex_risk._engine_setting
+    gold_ai_setting = gold_ai._engine_setting
+    forex_ai_setting = forex_ai._engine_setting
 
     assert gold_risk_setting("RISK_COSTS_JSON") != forex_risk_setting("RISK_COSTS_JSON")
     assert gold_risk_setting("RISK_COSTS_JSON").startswith('{"XAU/USD"')
@@ -715,7 +722,13 @@ print("isolated_engine_config_without_global_env_mutation=True")
         capture_output=True,
         text=True,
         timeout=25,
-        check=True,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        "Unified build subprocess failed:\n"
+        + result.stdout
+        + "\n"
+        + result.stderr
     )
     assert "isolated_engine_config_without_global_env_mutation=True" in result.stdout
 
@@ -728,18 +741,22 @@ def test_standalone_engines_configure_safety_from_dotenv_snapshot(monkeypatch):
     # Clear it here so this test exercises the standalone dotenv fallback and
     # remains deterministic on developer machines and CI runners.
     monkeypatch.delenv("UNIFIED_DRY_RUN", raising=False)
+    assert gold.SafetyGate is not forex.SafetyGate
     monkeypatch.setattr(gold.SafetyGate, "_default_environment", None)
+    monkeypatch.setattr(forex.SafetyGate, "_default_environment", None)
     for module in (gold, forex):
         snapshot = {"UNIFIED_DRY_RUN": "0"}
         monkeypatch.setattr(module, "_ENGINE_ENV", snapshot)
         module._configure_standalone_safety()
         assert module.SafetyGate.dry_run_enabled() is False
 
-    # Preserve and explicitly verify the documented process-env override.
+    # Each standalone engine keeps its own fail-closed safety snapshot.
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
     assert gold.SafetyGate.dry_run_enabled() is True
+    assert forex.SafetyGate.dry_run_enabled() is True
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     assert gold.SafetyGate.dry_run_enabled() is False
+    assert forex.SafetyGate.dry_run_enabled() is False
 
 
 def test_admin_commands_only_registers_only_allowed_unified_commands(monkeypatch):

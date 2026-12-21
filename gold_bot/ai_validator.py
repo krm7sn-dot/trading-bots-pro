@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from unified_bot.safety import SafetyGate
+from gold_bot.safety import SafetyGate
 from gold_bot.provider import request_json
 
 _ENGINE_PREFIX = "GOLD"

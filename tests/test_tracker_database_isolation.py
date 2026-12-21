@@ -18,9 +18,10 @@ repo = Path(sys.argv[1])
 config_root = Path(sys.argv[2])
 sys.path.insert(0, str(repo))
 
-import unified_bot.config as config
-config.ROOT = config_root
-config.Path.home = lambda: config_root
+import gold_bot.config as gold_config
+import qawi_bot.config as qawi_config
+gold_config.GOLD_ENV_FILE = config_root / "gold_bot" / ".env"
+qawi_config.QAWI_ENV_FILE = config_root / "qawi_bot" / ".env"
 
 from gold_bot import signal_tracker as gold
 from qawi_bot import signal_tracker as forex

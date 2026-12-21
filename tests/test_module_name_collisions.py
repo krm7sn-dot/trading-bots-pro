@@ -17,12 +17,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 BOT_DIRS = (ROOT / "gold_bot", ROOT / "qawi_bot")
 MODULES = (
-    "signal_tracker",
-    "risk_engine",
-    "ai_validator",
-    "market_intelligence",
-    "news_radar",
-    "pro_analyzer",
+    "atomic_json", "config", "health", "lifecycle", "market_data",
+    "market_education", "market_session", "outbox", "persistence",
+    "provider", "safety", "telegram_outbox",
+    "signal_tracker", "risk_engine", "ai_validator",
+    "market_intelligence", "news_radar", "pro_analyzer",
 )
 
 
@@ -37,6 +36,18 @@ def test_duplicate_module_basenames_are_explicitly_catalogued():
 
     duplicates = {name: sorted(paths) for name, paths in by_name.items() if len(paths) > 1}
     assert duplicates == {
+        "atomic_json.py": ["gold_bot/atomic_json.py", "qawi_bot/atomic_json.py"],
+        "config.py": ["gold_bot/config.py", "qawi_bot/config.py"],
+        "health.py": ["gold_bot/health.py", "qawi_bot/health.py"],
+        "lifecycle.py": ["gold_bot/lifecycle.py", "qawi_bot/lifecycle.py"],
+        "market_data.py": ["gold_bot/market_data.py", "qawi_bot/market_data.py"],
+        "market_education.py": ["gold_bot/market_education.py", "qawi_bot/market_education.py"],
+        "market_session.py": ["gold_bot/market_session.py", "qawi_bot/market_session.py"],
+        "outbox.py": ["gold_bot/outbox.py", "qawi_bot/outbox.py"],
+        "persistence.py": ["gold_bot/persistence.py", "qawi_bot/persistence.py"],
+        "provider.py": ["gold_bot/provider.py", "qawi_bot/provider.py"],
+        "safety.py": ["gold_bot/safety.py", "qawi_bot/safety.py"],
+        "telegram_outbox.py": ["gold_bot/telegram_outbox.py", "qawi_bot/telegram_outbox.py"],
         "ai_validator.py": ["gold_bot/ai_validator.py", "qawi_bot/ai_validator.py"],
         "market_intelligence.py": ["gold_bot/market_intelligence.py", "qawi_bot/market_intelligence.py"],
         "news_radar.py": ["gold_bot/news_radar.py", "qawi_bot/news_radar.py"],
@@ -147,3 +158,23 @@ print("six_package_pairs_isolated=True")
 def test_duplicate_modules_are_present_as_distinct_source_files(folder):
     for name in (module + ".py" for module in MODULES):
         assert (folder / name).is_file()
+
+
+
+def test_bot_packages_do_not_import_unified_or_each_other():
+    for folder, forbidden in (
+        (ROOT / "gold_bot", {"unified_bot", "qawi_bot"}),
+        (ROOT / "qawi_bot", {"unified_bot", "gold_bot"}),
+    ):
+        for path in sorted(folder.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert alias.name.split(".", 1)[0] not in forbidden, (
+                            path.relative_to(ROOT), alias.name
+                        )
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    assert node.module.split(".", 1)[0] not in forbidden, (
+                        path.relative_to(ROOT), node.module
+                    )

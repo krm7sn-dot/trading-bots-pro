@@ -2,7 +2,7 @@
 import os, json, time, datetime, logging, math
 from pathlib import Path
 import urllib.request
-from unified_bot.provider import request_json_data
+from qawi_bot.provider import request_json_data
 
 CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 CACHE_FILE = str(Path(__file__).resolve().parent / "data" / "fx_calendar_cache.json")

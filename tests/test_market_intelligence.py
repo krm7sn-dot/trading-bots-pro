@@ -154,6 +154,14 @@ def test_analysis_schema_accepts_valid_and_rejects_malformed_responses():
 def test_gold_and_forex_intelligence_modules_are_identical():
     gold = (ROOT / "gold_bot" / "market_intelligence.py").read_text()
     forex = (ROOT / "qawi_bot" / "market_intelligence.py").read_text()
+    gold = gold.replace(
+        "from gold_bot.market_education import build_methodology_context",
+        "from ENGINE_PACKAGE.market_education import build_methodology_context",
+    )
+    forex = forex.replace(
+        "from qawi_bot.market_education import build_methodology_context",
+        "from ENGINE_PACKAGE.market_education import build_methodology_context",
+    )
     assert gold == forex
 
 
