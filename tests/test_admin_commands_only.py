@@ -180,3 +180,52 @@ def test_admin_only_polling_gate_requires_dry_run_and_explicit_mode():
         SafetyGate.require_admin_polling(
             admin_commands_only=False, environ={"UNIFIED_DRY_RUN": "1"}
         )
+
+
+def test_admin_only_unknown_commands_are_rejected_for_admin_and_non_admin(bot):
+    _, module = bot
+    for user_id in (module.ADMIN_ID, 999999):
+        message = FakeMessage()
+        update = FakeUpdate(user_id, message)
+        run(module.admin_only_reject_command(update, SimpleNamespace()))
+        assert len(message.replies) == 1
+        assert "الأوامر المتاحة" in message.replies[0][0] or "المسؤول" in message.replies[0][0]
+
+
+def test_admin_only_main_uses_fake_polling_and_does_not_require_market_key(bot, monkeypatch):
+    kind, module = bot
+
+    class StopBeforePolling(Exception):
+        pass
+
+    class FakeBuilder:
+        def token(self, *_a, **_k): return self
+        def connect_timeout(self, *_a, **_k): return self
+        def read_timeout(self, *_a, **_k): return self
+        def write_timeout(self, *_a, **_k): return self
+        def post_init(self, *_a, **_k): return self
+        def post_shutdown(self, *_a, **_k): return self
+        def build(self): return FakeApplicationWithPollingStop()
+
+    class FakeApplicationWithPollingStop(FakeApplication):
+        def run_polling(self, **_kwargs):
+            raise StopBeforePolling()
+
+    monkeypatch.setattr(module, "ADMIN_COMMANDS_ONLY", True)
+    monkeypatch.setattr(module, "ADMIN_ID", 424242)
+    monkeypatch.setattr(module, "BOT_TOKEN" if kind == "gold" else "TOKEN", "test-token")
+    monkeypatch.setattr(module, "TD_KEY", "")
+    monkeypatch.setattr(module, "_configure_standalone_safety", lambda: None)
+    monkeypatch.setattr(module, "_unified_dry_run_enabled", lambda: True)
+    gate_calls = []
+    monkeypatch.setattr(
+        module.SafetyGate, "require_admin_polling",
+        lambda **kwargs: gate_calls.append(kwargs),
+    )
+    if kind == "gold":
+        monkeypatch.setattr(module, "ApplicationBuilder", FakeBuilder)
+    else:
+        monkeypatch.setattr(module, "Application", SimpleNamespace(builder=FakeBuilder))
+    with pytest.raises(StopBeforePolling):
+        module.main()
+    assert gate_calls == [{"admin_commands_only": True}]
