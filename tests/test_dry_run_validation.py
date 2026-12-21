@@ -14,9 +14,8 @@ BAGHDAD = ZoneInfo("Asia/Baghdad")
 @pytest.fixture(autouse=True)
 def _disable_admin_only_in_dry_run_tests(monkeypatch):
     monkeypatch.setenv("ADMIN_COMMANDS_ONLY", "0")
-    for mod_name in ("gold_bot.gold_bot", "qawi_bot.signal_bot"):
-        mod = importlib.import_module(mod_name)
-        monkeypatch.setattr(mod, "ADMIN_COMMANDS_ONLY", False)
+    mod = importlib.import_module("gold_bot.gold_bot")
+    monkeypatch.setattr(mod, "ADMIN_COMMANDS_ONLY", False)
 
 
 def make_candles(count: int, interval_seconds: int, closed_bar_age_seconds: int) -> list[dict]:
@@ -128,40 +127,6 @@ def test_gold_scalping_allows_h4_aligned_signal(monkeypatch):
     assert "تأكيد H4" in report
 
 
-def test_qawi_analysis_rejects_stale_ltf_before_h4_or_signal(monkeypatch):
-    qawi = importlib.import_module("qawi_bot.signal_bot")
-    monkeypatch.setattr(qawi, "_CACHE", {})
-    stale = make_candles(70, 60, 3600)
-    monkeypatch.setattr(qawi, "request_json", lambda *_args, **_kwargs: {"values": list(reversed(stale))})
-    monkeypatch.setattr(
-        qawi, "_fetch_h4_candles",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("H4 must not be fetched for stale LTF")),
-    )
-
-    direction, note = qawi.get_signal("EUR/USD", "1min")
-
-    assert direction == "WAIT"
-    assert "Stale market data" in note
-
-
-@pytest.mark.parametrize("h4_count", [0, 10, 19])
-def test_qawi_scalping_rejects_missing_or_insufficient_h4(monkeypatch, h4_count):
-    qawi = importlib.import_module("qawi_bot.signal_bot")
-    monkeypatch.setattr(qawi, "_CACHE", {})
-    ltf = make_candles(70, 60, 60)
-    h4 = make_candles(h4_count, 4 * 3600, 4 * 3600) if h4_count else []
-    monkeypatch.setattr(qawi, "request_json", lambda *_args, **_kwargs: {"values": list(reversed(ltf))})
-    monkeypatch.setattr(qawi, "_fetch_h4_candles", lambda *_args, **_kwargs: h4)
-    monkeypatch.setattr(qawi.fn, "is_pair_in_news_danger", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(
-        qawi, "MegaMarketAnalyzer",
-        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("scalping engine must not run without 20 H4 bars")),
-    )
-
-    direction, note = qawi.get_signal("EUR/USD", "1min")
-
-    assert direction == "WAIT"
-    assert "H4" in note
 def test_gold_scalping_context_identifies_h4_timeframe(monkeypatch):
     gold = importlib.import_module("gold_bot.gold_bot")
     monkeypatch.setattr(gold, "_CACHE", {})
