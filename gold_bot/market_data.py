@@ -76,7 +76,7 @@ def normalize_candles(payload: Any, timeframe: str, *, now: float | None=None, g
             if volume<=0: volume,source=0.0,"missing"
             elif source not in _REAL_VOLUME_SOURCES: volume=0.0
         if stamp.timestamp()+interval<=current.timestamp():
-            rows.append({**values,"volume":volume,"volume_source":source,"datetime":stamp.isoformat().replace("+00:00","Z")})
+            rows.append({**values,"volume":volume,"volume_source":source,"datetime":stamp.isoformat().replace("+00:00","Z"),"closed":True})
     rows.sort(key=lambda row:row["datetime"])
     if len(rows)<2: raise CandleNormalizationError("fewer than two closed candles remain")
     parsed=[dt.datetime.fromisoformat(row["datetime"].replace("Z","+00:00")) for row in rows]

@@ -51,8 +51,15 @@ def _closed_candles(candles: Any) -> list[dict]:
             continue
         row["datetime"] = str(candle.get("datetime", ""))[:40]
         valid.append(row)
-    # Trading engines in this repository treat the final candle as still forming.
-    return valid[:-1] if len(valid) >= 3 else valid
+    # Normalized provider candles carry an explicit closed marker.  Do not
+    # discard their final bar a second time; retain the legacy conservative
+    # behavior only for callers that supply unmarked, potentially-forming data.
+    has_closed_marker = any("closed" in candle for candle in candles if isinstance(candle, dict))
+    if has_closed_marker and not all(
+        candle.get("closed") is True for candle in candles if isinstance(candle, dict)
+    ):
+        return []
+    return valid if has_closed_marker else (valid[:-1] if len(valid) >= 3 else valid)
 
 
 def _ema(values: list[float], period: int) -> float | None:
@@ -270,6 +277,7 @@ def _validate_candle_series(candles: Any, timeframe: str, now_ts: float):
         return False, "insufficient_candles"
 
     timestamps = []
+    explicit_closed = []
     for candle in candles:
         if not isinstance(candle, dict):
             return False, "invalid_candle"
@@ -277,20 +285,33 @@ def _validate_candle_series(candles: Any, timeframe: str, now_ts: float):
         if ts is None:
             return False, "missing_candle_timestamp"
         timestamps.append(ts)
+        if "closed" in candle:
+            explicit_closed.append(candle.get("closed") is True)
 
     if any(b <= a for a, b in zip(timestamps, timestamps[1:])):
         return False, "unordered_or_duplicate_candles"
 
-    # The provider's final candle is still forming; validate the penultimate.
-    closed_ts = timestamps[-2]
-    age = now_ts - closed_ts
+    has_closed_marker = any("closed" in candle for candle in candles)
+    if has_closed_marker:
+        # A marked series is an assertion by its normalizer/provider.  Require
+        # every row to be explicitly closed; mixed or false markers fail closed.
+        if len(explicit_closed) != len(candles) or not all(explicit_closed):
+            return False, "unclosed_candle"
+        closed_ts = timestamps[-1]
+        if any(stamp + seconds > now_ts for stamp in timestamps):
+            return False, "unclosed_candle"
+    else:
+        # Legacy unmarked callers may include one forming final bar.  Validate
+        # the penultimate bar, but never accept a future final timestamp.
+        if timestamps[-1] > now_ts + 60:
+            return False, "future_candle"
+        closed_ts = timestamps[-2]
 
+    age = now_ts - closed_ts
     if age < -60:
         return False, "future_closed_candle"
-
     if age > seconds * 2 + 60:
         return False, "stale_closed_candle"
-
     return True, "fresh"
 
 
