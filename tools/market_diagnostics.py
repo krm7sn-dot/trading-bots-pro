@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from gold_bot.safety import SafetyGate
+from gold_bot.safety import market_diagnostics_readonly_scope
+from gold_bot.provider import diagnostic_readonly_get_scope, request_bytes
 from gold_bot.market_data_provider import fetch_preferred_gold_candles
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_URL = "https://news.google.com/rss/search?"
@@ -56,22 +57,40 @@ def load_env_file(path: str | Path) -> None:
 
 
 def _read_url(url: str, *, provider: str = "Read-only provider", opener=None, timeout: int = 10) -> bytes:
+    """Read a diagnostics feed through the shared provider boundary.
+
+    The optional opener exists only for deterministic unit tests. Production
+    calls use request_bytes, which enforces the context-local host/path/GET
+    allowlist and the shared rate, deduplication, circuit, and size controls.
+    """
+    provider_ids = {
+        "Twelve Data": "twelve_data",
+        "Economic calendar": "economic_calendar",
+        "Google News": "market_news",
+    }
+    provider_id = provider_ids.get(provider)
+    if provider_id is None:
+        raise DiagnosticError("Unsupported read-only diagnostics provider.")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    open_url = opener or urllib.request.urlopen
     try:
-        with open_url(request, timeout=timeout) as response:
-            payload = response.read(MAX_DIAGNOSTIC_RESPONSE_BYTES + 1)
+        if opener is None:
+            payload = request_bytes(provider_id, request, timeout=timeout)
+        else:
+            with opener(request, timeout=timeout) as response:
+                payload = response.read(MAX_DIAGNOSTIC_RESPONSE_BYTES + 1)
+        if not isinstance(payload, bytes):
+            raise DiagnosticError("Read-only provider returned an invalid response body.")
         if len(payload) > MAX_DIAGNOSTIC_RESPONSE_BYTES:
             raise DiagnosticError("Read-only data response exceeded the configured size limit.")
         return payload
     except urllib.error.HTTPError as exc:
         # HTTPError URLs may contain credentials; expose only provider and status.
         if exc.code == 429:
-            raise ProviderRateLimitError(f"{provider} rate limited the request (HTTP 429).") from exc
-        raise DiagnosticError(f"{provider} returned HTTP {exc.code}.") from exc
+            raise ProviderRateLimitError(f"{provider} rate limited the request (HTTP 429).") from None
+        raise DiagnosticError(f"{provider} returned HTTP {exc.code}.") from None
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
         # Do not include exception text: it can contain the API URL and key.
-        raise DiagnosticError(f"{provider} request failed; check connectivity/provider status.") from exc
+        raise DiagnosticError(f"{provider} request failed; check connectivity/provider status.") from None
 
 
 def fetch_candles(symbol: str, interval: str, api_key: str, *, opener=None) -> list[dict]:
@@ -268,7 +287,9 @@ def main(argv=None) -> int:
                 "ctrader_configured": all(os.environ.get(key) for key in (
                     "CTRADER_CLIENT_ID", "CTRADER_CLIENT_SECRET",
                     "CTRADER_ACCESS_TOKEN", "CTRADER_ACCOUNT_ID",
-                )) and os.environ.get("CTRADER_ENV", "demo").lower() == "demo",
+                )) and os.environ.get("CTRADER_ENV", "demo").strip().lower() == "demo"
+                    and os.environ.get("CTRADER_READ_ONLY", "1").strip().lower()
+                    in {"1", "true", "yes", "on"},
                 "twelve_data_key_configured": bool(api_key),
                 "market_data_route": "cTrader Primary -> Twelve Data Fallback",
                 "volume_profile": "disabled for cTrader tick volume and Twelve Data",
@@ -284,12 +305,19 @@ def main(argv=None) -> int:
         if not api_key:
             raise DiagnosticError("Twelve Data fallback key is not configured; no key value is displayed.")
         try:
-            SafetyGate.require_market_data(environ=os.environ)
+            # The CLI's two explicit flags establish a context-local capability
+            # for this read-only diagnostic call only. The global dry-run flag
+            # remains unchanged, and the provider layer still enforces exact
+            # HTTPS host/path/GET allowlists for every HTTP request.
+            with market_diagnostics_readonly_scope():
+                with diagnostic_readonly_get_scope():
+                    result = run_live_diagnostic(args.symbol, args.timeframe, api_key)
+        except DiagnosticError:
+            raise
         except Exception as exc:
             raise DiagnosticError(
-                f"Live diagnostics blocked by SafetyGate ({type(exc).__name__})."
+                f"Live diagnostics blocked or failed safely ({type(exc).__name__})."
             ) from None
-        result = run_live_diagnostic(args.symbol, args.timeframe, api_key)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["status"] == "ok" else 2
     except DiagnosticError as exc:

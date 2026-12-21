@@ -44,11 +44,11 @@ def provider_environment_scope(environ: Mapping[str, str]):
 
 @contextmanager
 def diagnostic_readonly_get_scope():
-    """Temporarily authorize only GET requests to Twelve Data and the USD calendar.
+    """Temporarily authorize exact read-only GET endpoints used by Gold diagnostics.
 
     This context-local capability does not modify UNIFIED_DRY_RUN, process
-    environment, or SafetyGate configuration. It is intentionally unavailable
-    to Gemini, Telegram, order execution, and all non-GET requests.
+    environment, or SafetyGate configuration. It is unavailable to Gemini,
+    Telegram, order execution, other hosts/paths, and non-GET requests.
     """
     token = _DIAGNOSTIC_GET_SCOPE.set(True)
     try:
@@ -61,6 +61,7 @@ def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> b
     expected_hosts = {
         "twelve_data": ("api.twelvedata.com", "/time_series"),
         "economic_calendar": ("nfs.faireconomy.media", "/ff_calendar_thisweek.json"),
+        "market_news": ("news.google.com", "/rss/search"),
     }
     try:
         parsed = urlsplit(request.full_url)
@@ -72,6 +73,7 @@ def _diagnostic_get_allowed(provider: str, request: urllib.request.Request) -> b
             and parsed.port in (None, 443)
             and parsed.username is None
             and parsed.password is None
+            and not parsed.fragment
         )
     except ValueError:
         host_is_valid = False
@@ -306,7 +308,7 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
 
 def request_bytes(provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
     """Fetch a non-JSON response through the guarded shared coordinator."""
-    if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
+    if provider not in {"twelve_data", "economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
     if not _diagnostic_get_allowed(provider, request):
         environment = _PROVIDER_ENVIRONMENT.get()

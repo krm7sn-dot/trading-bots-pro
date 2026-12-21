@@ -69,13 +69,24 @@ def test_candle_parser_reverses_provider_order_and_rejects_bad_shape(monkeypatch
             {"datetime": "2026-12-19 09:55:00", "open": "2", "high": "3", "low": "1", "close": "2.2"},
         ]
     }
-    monkeypatch.setattr(module, "_read_url", lambda *a, **k: json.dumps(payload).encode())
+    calls = []
+
+    def read_twelve_data(provider, request, *, timeout):
+        calls.append((provider, request.full_url, request.get_method(), timeout))
+        return json.dumps(payload).encode()
+
+    monkeypatch.setattr(module, "request_bytes", read_twelve_data)
     rows = module.fetch_candles("XAU/USD", "5min", "not-printed")
+    assert calls[0][0] == "twelve_data"
+    assert calls[0][2:] == ("GET", 10)
     assert len(rows) == 4
     assert rows[0]["datetime"] == "2026-12-19T09:55:00+03:00"
     assert rows[-1]["datetime"] == "2026-12-19T10:10:00+03:00"
 
-    monkeypatch.setattr(module, "_read_url", lambda *a, **k: b'{"status":"error","message":"bad key"}')
+    monkeypatch.setattr(
+        module, "request_bytes",
+        lambda *a, **k: b'{"status":"error","message":"bad key"}',
+    )
     try:
         module.fetch_candles("XAU/USD", "5min", "not-printed")
     except module.DiagnosticError as exc:
@@ -118,6 +129,7 @@ def test_read_only_diagnostic_response_size_is_bounded_without_leaking_url():
     with pytest.raises(module.DiagnosticError, match="size limit"):
         module._read_url(
             "https://provider.invalid/path?apikey=secret",
+            provider="Economic calendar",
             opener=lambda request, timeout: Response(),
         )
 
@@ -182,3 +194,102 @@ def test_calendar_rate_limit_degrades_diagnostics_and_keeps_event_risk_unknown(m
     assert result["ltf_provider"] == "twelve_data"
     assert result["trading"] == "not imported or executed"
     assert result["scanner"] == "not started"
+
+
+
+def test_live_cli_grants_only_scoped_market_data_permission(monkeypatch, capsys):
+    module = load_diagnostics()
+    from gold_bot.safety import SafetyGate, SafetyGateBlocked
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setenv("TD_API_KEY", "test-secret")
+    observed = {}
+
+    def diagnostic(symbol, timeframe, api_key):
+        SafetyGate.require_market_data(environ=os.environ)
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_ai_provider()
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_telegram_send()
+        with pytest.raises(SafetyGateBlocked):
+            SafetyGate.require_polling()
+        observed["dry_run"] = os.environ["UNIFIED_DRY_RUN"]
+        return {
+            "mode": "live_read_only",
+            "status": "ok",
+            "telegram": "not imported or contacted",
+            "trading": "not imported or executed",
+            "scanner": "not started",
+        }
+
+    monkeypatch.setattr(module, "run_live_diagnostic", diagnostic)
+    assert module.main(["--live", "--confirm-read-only"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert observed["dry_run"] == "1"
+    with pytest.raises(SafetyGateBlocked):
+        SafetyGate.require_market_data(environ=os.environ)
+
+
+def test_diagnostic_get_scope_allows_only_exact_https_readonly_endpoints():
+    from urllib.request import Request
+    from gold_bot.provider import _diagnostic_get_allowed, diagnostic_readonly_get_scope
+
+    allowed = [
+        ("twelve_data", "https://api.twelvedata.com/time_series?symbol=XAU%2FUSD"),
+        ("economic_calendar", "https://nfs.faireconomy.media/ff_calendar_thisweek.json"),
+        ("market_news", "https://news.google.com/rss/search?q=XAU%2FUSD"),
+    ]
+    denied = [
+        ("twelve_data", "http://api.twelvedata.com/time_series"),
+        ("twelve_data", "https://api.twelvedata.com/other"),
+        ("market_news", "https://news.google.com/other"),
+        ("market_news", "https://evil.example/rss/search"),
+        ("economic_calendar", "https://nfs.faireconomy.media.evil.example/ff_calendar_thisweek.json"),
+        ("market_news", "https://user:pass@news.google.com/rss/search"),
+    ]
+
+    with diagnostic_readonly_get_scope():
+        for provider, url in allowed:
+            assert _diagnostic_get_allowed(provider, Request(url))
+        for provider, url in denied:
+            assert not _diagnostic_get_allowed(provider, Request(url))
+
+        post = Request(
+            "https://api.twelvedata.com/time_series", data=b"unexpected", method="POST"
+        )
+        assert not _diagnostic_get_allowed("twelve_data", post)
+        assert not _diagnostic_get_allowed(
+            "gemini", Request("https://generativelanguage.googleapis.com/")
+        )
+
+    assert not _diagnostic_get_allowed("twelve_data", Request(allowed[0][1]))
+
+
+def test_calendar_and_news_diagnostics_use_shared_provider_boundary(monkeypatch):
+    module = load_diagnostics()
+    calls = []
+    calendar = [{
+        "country": "USD", "impact": "High", "title": "US CPI",
+        "date": "2026-12-22T12:00:00Z",
+    }]
+    rss = b"<rss><channel><item><title>XAU/USD market update</title><pubDate>Tue, 22 Dec 2026 12:00:00 GMT</pubDate><link>https://example.com/story</link></item></channel></rss>"
+
+    def request(provider, request, *, timeout):
+        calls.append((provider, request.full_url, request.get_method(), timeout))
+        if provider == "economic_calendar":
+            return json.dumps(calendar).encode("utf-8")
+        if provider == "market_news":
+            return rss
+        raise AssertionError("unexpected diagnostics provider")
+
+    monkeypatch.setattr(module, "request_bytes", request)
+    events = module.fetch_calendar()
+    headlines = module.fetch_headlines("XAU/USD", now_ts=1797940800.0)
+
+    assert len(events) == 1
+    assert len(headlines) == 1
+    assert [(item[0], item[2]) for item in calls] == [
+        ("economic_calendar", "GET"), ("market_news", "GET")
+    ]
+    assert all(item[3] == 10 for item in calls)

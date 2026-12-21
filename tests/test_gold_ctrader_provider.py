@@ -17,7 +17,7 @@ from gold_bot.market_data_provider import (
     fetch_preferred_gold_candles,
     volume_profile_enabled,
 )
-from gold_bot.safety import SafetyGateBlocked
+from gold_bot.safety import SafetyGateBlocked, market_diagnostics_readonly_scope
 
 
 @pytest.mark.parametrize(
@@ -294,3 +294,33 @@ def test_gold_environment_snapshot_blocks_fallback_even_if_process_env_allows_it
 
     assert candles == []
     assert calls == []
+
+
+
+def test_diagnostics_scope_allows_only_readonly_demo_ctrader_under_dry_run():
+    env = _env(UNIFIED_DRY_RUN="1")
+    calls = []
+
+    class Coordinator:
+        def run(self, provider, operation):
+            calls.append(provider)
+            return operation()
+
+    def worker(config, period, count):
+        calls.append((config.account_id, period, count))
+        return [{"datetime": "2026-12-22T00:00:00Z"}]
+
+    with market_diagnostics_readonly_scope():
+        result = fetch_ctrader_trendbars(
+            "5min", 20, environ=env, coordinator=Coordinator(), worker=worker,
+        )
+
+    assert result == [{"datetime": "2026-12-22T00:00:00Z"}]
+    assert calls == ["ctrader", (123456, "M5", 20)]
+
+    # The same provider remains blocked as soon as the diagnostics context exits.
+    with pytest.raises(SafetyGateBlocked):
+        fetch_ctrader_trendbars(
+            "5min", 20, environ=env,
+            coordinator=Coordinator(), worker=worker,
+        )
