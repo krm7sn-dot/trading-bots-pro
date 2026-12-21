@@ -76,6 +76,9 @@ def test_risk_config_validation_requires_costs_for_requested_symbols(module_name
         f"{prefix}_RISK_COSTS_JSON",
         '{"EUR/USD":{"spread_price":0.0001,"commission_bps_round_turn":1}}',
     )
+    # Risk engines intentionally retain an immutable settings snapshot.
+    # Re-import after changing the simulated engine environment.
+    risk = importlib.reload(risk)
     valid, reason = risk.validate_risk_config(("EUR/USD",))
     assert valid is True
 
