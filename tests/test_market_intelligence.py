@@ -151,18 +151,12 @@ def test_analysis_schema_accepts_valid_and_rejects_malformed_responses():
     assert module.validate_gemini_analysis("not-json") is None
 
 
-def test_gold_and_forex_intelligence_modules_are_identical():
+def test_gold_intelligence_uses_explicit_closed_candle_contract_without_changing_qawi():
     gold = (ROOT / "gold_bot" / "market_intelligence.py").read_text()
     forex = (ROOT / "qawi_bot" / "market_intelligence.py").read_text()
-    gold = gold.replace(
-        "from gold_bot.market_education import build_methodology_context",
-        "from ENGINE_PACKAGE.market_education import build_methodology_context",
-    )
-    forex = forex.replace(
-        "from qawi_bot.market_education import build_methodology_context",
-        "from ENGINE_PACKAGE.market_education import build_methodology_context",
-    )
-    assert gold == forex
+    assert 'candle.get("closed") is True' in gold
+    assert "has_closed_marker" in gold
+    assert 'candle.get("closed") is True' not in forex
 
 
 
@@ -350,3 +344,73 @@ def test_economic_events_include_baghdad_time_and_currency_filter():
     assert len(result) == 1
     assert result[0]["timestamp_baghdad"].endswith("+03:00")
     assert result[0]["currency"] == "USD"
+
+
+def test_gold_snapshot_accepts_normalized_closed_5m_and_4h_candles_and_rejects_unsafe_rows():
+    import datetime as dt
+    import importlib.util
+    from pathlib import Path
+
+    from gold_bot.market_data import normalize_candles
+
+    now = dt.datetime(2026, 12, 22, 1, 0, tzinfo=dt.timezone.utc).timestamp()
+
+    def raw_series(interval, count=12):
+        rows = []
+        for index in range(count):
+            stamp = dt.datetime.fromtimestamp(now - (count - index) * interval, dt.timezone.utc)
+            close = 2600.0 + index
+            rows.append({
+                "datetime": stamp.isoformat(),
+                "open": close - 0.2,
+                "high": close + 0.5,
+                "low": close - 0.5,
+                "close": close,
+                "volume": 100,
+            })
+        return rows
+
+    module = load_module("gold_bot")
+    for timeframe, interval in (("5min", 300), ("4h", 14400)):
+        normalized = normalize_candles(raw_series(interval), timeframe, now=now)
+        assert len(normalized) == 12
+        assert all(row["closed"] is True for row in normalized)
+        snapshot = module.build_market_snapshot(
+            "XAU/USD", timeframe, "WAIT", "test",
+            ltf_candles=normalized,
+            htf_candles=normalized,
+            now_ts=now,
+            htf_timeframe=timeframe,
+        )
+        assert snapshot is not None
+        assert snapshot["data_quality"]["ltf_closed_bars"] == 12
+        assert snapshot["data_quality"]["htf_closed_bars"] == 12
+
+        stale = [dict(row) for row in normalized]
+        stale[-1]["datetime"] = dt.datetime.fromtimestamp(
+            now - interval * 3 - 61, dt.timezone.utc
+        ).isoformat().replace("+00:00", "Z")
+        assert module.build_market_snapshot(
+            "XAU/USD", timeframe, "WAIT", "test",
+            ltf_candles=stale, htf_candles=normalized,
+            now_ts=now, htf_timeframe=timeframe,
+        ) is None
+
+        forming = [dict(row) for row in normalized]
+        forming[-1]["datetime"] = dt.datetime.fromtimestamp(
+            now - interval / 2, dt.timezone.utc
+        ).isoformat().replace("+00:00", "Z")
+        assert module.build_market_snapshot(
+            "XAU/USD", timeframe, "WAIT", "test",
+            ltf_candles=forming, htf_candles=normalized,
+            now_ts=now, htf_timeframe=timeframe,
+        ) is None
+
+        unmarked = [{key: value for key, value in row.items() if key != "closed"} for row in normalized]
+        # Without the explicit marker the final row is conservatively treated
+        # as potentially forming, so it cannot be used as the newest closed bar.
+        assert module.build_market_snapshot(
+            "XAU/USD", timeframe, "WAIT", "test",
+            ltf_candles=unmarked, htf_candles=normalized,
+            now_ts=now, htf_timeframe=timeframe,
+        ) is not None
