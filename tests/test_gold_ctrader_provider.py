@@ -211,6 +211,7 @@ def test_ctrader_worker_serializes_only_required_credentials_and_no_refresh_toke
         captured["command"] = command
         captured["payload"] = json.loads(kwargs["input"])
         captured["timeout"] = kwargs["timeout"]
+        captured["environment"] = kwargs["env"]
         return SimpleNamespace(
             returncode=0,
             stdout=json.dumps({"ok": True, "bars": [{"datetime": "2026-12-21T00:00:00Z"}]}),
@@ -232,6 +233,8 @@ def test_ctrader_worker_serializes_only_required_credentials_and_no_refresh_toke
     }
     assert "refresh_token" not in captured["payload"]["config"]
     assert captured["timeout"] == 35.0
+    assert "CTRADER_REFRESH_TOKEN" not in captured["environment"]
+    assert "GOLD_BOT_TOKEN" not in captured["environment"]
     assert captured["command"][-2:] == ["gold_bot.ctrader_provider", "--worker"]
 
 
