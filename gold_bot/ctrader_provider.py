@@ -58,6 +58,10 @@ class CTraderTransportError(OSError):
     """A safe-to-log cTrader connection or protocol failure."""
 
 
+class _SafeWorkerError(RuntimeError):
+    """Worker failure text is authored locally and contains no credentials."""
+
+
 @dataclass(frozen=True)
 class CTraderRuntimeConfig:
     client_id: str
@@ -163,6 +167,8 @@ def fetch_ctrader_trendbars(
 
 def _worker_failure(failure) -> str:
     value = getattr(failure, "value", failure)
+    if isinstance(value, _SafeWorkerError):
+        return str(value)[:240]
     code = getattr(value, "errorCode", getattr(value, "error_code", ""))
     if code:
         return f"cTrader rejected read-only request ({str(code)[:100]})."
@@ -266,7 +272,7 @@ def _worker_fetch(payload: dict) -> dict:
         item = Protobuf.extract(envelope)
         if type(item).__name__ in {"ProtoOAErrorRes", "ProtoErrorRes"}:
             code = getattr(item, "errorCode", "UNKNOWN")
-            raise RuntimeError(f"cTrader {stage} rejected ({str(code)[:100]}).")
+            raise _SafeWorkerError(f"cTrader {stage} rejected ({str(code)[:100]}).")
         if not isinstance(item, expected):
             raise RuntimeError(f"Unexpected cTrader {stage} response.")
         return item
@@ -333,7 +339,6 @@ def _worker_fetch(payload: dict) -> dict:
         deferred.addCallback(account_auth)
         deferred.addCallback(symbols_request)
         deferred.addCallback(trendbars_request)
-        deferred.addCallback(store_bars)
         deferred.addErrback(lambda failure: (result.update({"error": _worker_failure(failure)}) or None))
         deferred.addBoth(shutdown)
 
