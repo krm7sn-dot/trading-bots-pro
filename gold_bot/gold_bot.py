@@ -4,6 +4,7 @@ from unified_bot.config import current_engine_environment, engine_env_get
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
+from unified_bot.market_data import normalize_candles, CandleNormalizationError
 from unified_bot.lifecycle import cancel_and_wait
 from unified_bot.persistence import SignalPersistenceError
 from unified_bot.atomic_json import atomic_write_json
@@ -161,7 +162,11 @@ def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
     data = request_json("twelve_data", req, timeout=10)
     if "values" not in data or len(data["values"]) < 10:
         return []
-    return list(reversed(data["values"]))
+    try:
+        return normalize_candles(data["values"], interval)
+    except CandleNormalizationError as exc:
+        logging.warning("Gold candle payload rejected (%s)", type(exc).__name__)
+        return []
 
 def get_htf_gold(htf_interval: str, now: float) -> list[dict]:
     if not htf_interval:
