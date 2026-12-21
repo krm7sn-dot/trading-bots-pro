@@ -100,7 +100,7 @@ def test_unknown_bot_refuses_without_creating_targets(tmp_path):
     try:
         migration.migrate(source, gold, forex, apply=True)
     except ValueError as exc:
-        assert "Unassigned legacy records" in str(exc)
+        assert "Unassigned legacy signals" in str(exc)
     else:
         raise AssertionError("Unknown bot must block migration")
     assert not gold.exists()
