@@ -387,12 +387,22 @@ def test_gold_snapshot_accepts_normalized_closed_5m_and_4h_candles_and_rejects_u
         assert snapshot["data_quality"]["htf_closed_bars"] == 12
 
         stale = [dict(row) for row in normalized]
-        stale[-1]["datetime"] = dt.datetime.fromtimestamp(
-            now - interval * 3 - 61, dt.timezone.utc
-        ).isoformat().replace("+00:00", "Z")
+        for row in stale:
+            stamp = dt.datetime.fromisoformat(row["datetime"].replace("Z", "+00:00"))
+            row["datetime"] = (stamp - dt.timedelta(seconds=interval * 3 + 61)).isoformat().replace("+00:00", "Z")
         assert module.build_market_snapshot(
             "XAU/USD", timeframe, "WAIT", "test",
             ltf_candles=stale, htf_candles=normalized,
+            now_ts=now, htf_timeframe=timeframe,
+        ) is None
+
+        future = [dict(row) for row in normalized]
+        for row in future:
+            stamp = dt.datetime.fromisoformat(row["datetime"].replace("Z", "+00:00"))
+            row["datetime"] = (stamp + dt.timedelta(seconds=interval * 2)).isoformat().replace("+00:00", "Z")
+        assert module.build_market_snapshot(
+            "XAU/USD", timeframe, "WAIT", "test",
+            ltf_candles=future, htf_candles=normalized,
             now_ts=now, htf_timeframe=timeframe,
         ) is None
 
