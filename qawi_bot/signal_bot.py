@@ -1,4 +1,4 @@
-from unified_bot.config import current_engine_environment, engine_env_get
+from unified_bot.config import current_engine_environment, engine_env_get, parse_bool
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
@@ -72,6 +72,11 @@ DEFAULT_PAIR = "EUR/USD"
 SUPPORTED_PAIRS = PAIRS
 TIMEFRAMES = ["1min", "5min", "15min", "30min", "1H", "4H"]
 ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
+ADMIN_COMMANDS_ONLY = parse_bool(
+    engine_env_get("ADMIN_COMMANDS_ONLY", "0", _ENGINE_ENV),
+    name="ADMIN_COMMANDS_ONLY",
+    default=False,
+)
 
 def is_admin(update: Update) -> bool:
     return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
@@ -133,6 +138,8 @@ def _apply_forex_risk(direction: str, report: str, symbol: str) -> tuple[str, st
 
 def _run_forex_market_ai(pair, timeframe, direction, note, context):
     """Shadow-only market analysis using existing candles and fresh in-memory caches."""
+    if ADMIN_COMMANDS_ONLY:
+        return None
     if direction not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
     if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") == "1":
@@ -336,6 +343,8 @@ def _fetch_h4_candles(pair: str, now: float) -> list[dict]:
     return candles
 
 def get_signal(pair: str, timeframe: str, context_out=None) -> tuple[str, str]:
+    if ADMIN_COMMANDS_ONLY:
+        return "WAIT", "وضع الإدارة فقط مفعّل؛ تحليل السوق والإشارات محظوران."
     tf_map = {
         "1": "1min", "1M": "1min", "1MIN": "1min",
         "1MIN": "1min", "5": "5min", "5M": "5min", "5MIN": "5min",
@@ -535,8 +544,19 @@ def timeframes_reply_keyboard(pair: str = DEFAULT_PAIR) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
     if not is_admin(update):
-        await update.message.reply_text("⛔ عذراً، هذا البوت خاص.")
+        if message:
+            await message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
+        return
+    if not message:
+        return
+    if ADMIN_COMMANDS_ONLY:
+        await message.reply_text(
+            "🛡️ Zaqora FX — وضع الإدارة فقط\n"
+            "الأوامر المتاحة: /start و /health و /stats\n"
+            "التحليل والإشارات والصور وطلبات السوق وGemini متوقفة."
+        )
         return
     pair = context.user_data.setdefault("pair", DEFAULT_PAIR)
     await update.message.reply_text(
@@ -545,6 +565,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_COMMANDS_ONLY:
+        return
     if not is_admin(update):
         return
     if not update.message or not update.message.sticker:
@@ -567,6 +589,11 @@ async def save_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update):
+        return
+    query = update.callback_query
+    if ADMIN_COMMANDS_ONLY:
+        if query:
+            await query.answer("🛡️ وضع الإدارة فقط: أزرار التحليل والإشارات محظورة.")
         return
     SafetyGate.require_telegram_send()
     query = update.callback_query
@@ -713,6 +740,8 @@ def pick_best_pair_from_image(img_path: str) -> tuple[str | None, int, list[tupl
     return found[0][0], found[0][1], found
 
 async def scan_pairs_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_COMMANDS_ONLY:
+        return
     if not is_admin(update):
         return
     SafetyGate.require_telegram_send()
@@ -822,6 +851,8 @@ def save_otc(data: dict[str, list[float]]) -> None:
 OTC_MANUAL: dict[str, list[float]] = load_otc()
 
 async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_COMMANDS_ONLY:
+        return
     if not is_admin(update):
         return
     SafetyGate.require_telegram_send()
@@ -942,7 +973,12 @@ async def receive_otc_closes(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update) or not update.message:
+    message = update.effective_message
+    if not is_admin(update):
+        if message:
+            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        return
+    if not message:
         return
     risk_valid, risk_reason = validate_risk_config(tuple(PAIRS))
     worker_status = (
@@ -958,13 +994,18 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         risk_status="valid" if risk_valid else "invalid",
         risk_reason=risk_reason,
     )
-    await update.message.reply_text(
+    await message.reply_text(
         format_health_report("Zaqora FX", snapshot)
     )
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
     if not is_admin(update):
+        if message:
+            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        return
+    if not message:
         return
     grouped, last5 = fetch_stats_snapshot()
 
@@ -1007,7 +1048,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora FX", "Marshal.Bot", "Marshal.Bot_OCR"))
     lines.append(format_daily_risk_report(daily_risk, "Zaqora FX"))
-    await update.message.reply_text("\n".join(lines).replace("**", ""))
+    await message.reply_text("\n".join(lines).replace("**", ""))
 
 
 def _configure_standalone_safety() -> None:
@@ -1020,6 +1061,9 @@ def _unified_dry_run_enabled() -> bool:
 
 async def post_init(app) -> None:
     global _OUTBOX_TASK
+    if ADMIN_COMMANDS_ONLY:
+        logging.info("ADMIN_COMMANDS_ONLY enabled; Forex tracker, outbox, and AI remain disabled.")
+        return
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Forex tracker and outbox worker remain stopped.")
         return
@@ -1047,31 +1091,55 @@ async def post_shutdown(app) -> None:
     finally:
         shutdown_tracker()
 
+async def admin_only_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if not message:
+        return
+    if not is_admin(update):
+        await message.reply_text("⛔ عذراً، الوصول محصور بالمسؤول المعتمد.")
+    else:
+        await message.reply_text(
+            "🛡️ وضع الإدارة فقط مفعّل. الأوامر المتاحة: /start و /health و /stats."
+        )
+
+
+def register_handlers(app) -> None:
+    """Register only the minimal command surface when admin-only mode is active."""
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(CommandHandler("health", health_cmd))
+    if ADMIN_COMMANDS_ONLY:
+        app.add_handler(MessageHandler(filters.COMMAND, admin_only_reject_command))
+        return
+    app.add_handler(MessageHandler(filters.Sticker.ALL, save_sticker))
+    app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
+    app.add_handler(CallbackQueryHandler(on_button))
+
+
 def main() -> None:
-    # Standalone entrypoints must use the same dotenv snapshot as their engine
-    # configuration for both the dry-run decision and all provider gates.
     _configure_standalone_safety()
-    if _unified_dry_run_enabled():
+    if ADMIN_COMMANDS_ONLY:
+        if not _unified_dry_run_enabled():
+            raise SystemExit("ADMIN_COMMANDS_ONLY requires UNIFIED_DRY_RUN=1.")
+    elif _unified_dry_run_enabled():
         print("UNIFIED_DRY_RUN enabled: Forex polling and workers were not started.")
         return
     if not TOKEN:
         raise SystemExit("QAWI_BOT_TOKEN is missing. Set the dedicated QAWI_BOT_TOKEN in qawi_bot/.env.")
     if not ADMIN_ID:
         raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
-    if not TD_KEY:
+    if not TD_KEY and not ADMIN_COMMANDS_ONLY:
         raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
     app = Application.builder().token(TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("stats", stats_cmd))
-    app.add_handler(CommandHandler("health", health_cmd))
-    app.add_handler(MessageHandler(filters.Sticker.ALL, save_sticker))
-    app.add_handler(MessageHandler(filters.PHOTO, scan_pairs_photo))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_otc_closes))
-    app.add_handler(CallbackQueryHandler(on_button))
-    SafetyGate.require_polling()
+    register_handlers(app)
+    print("Zaqora FX is running in restricted admin-only mode..." if ADMIN_COMMANDS_ONLY else "Zaqora FX is running...")
+    if ADMIN_COMMANDS_ONLY:
+        SafetyGate.require_admin_polling(admin_commands_only=True)
+    else:
+        SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
+
 
 if __name__ == "__main__":
     main()
-
-
