@@ -23,6 +23,7 @@ def _update(text):
 
 def _enable_handler(monkeypatch):
     monkeypatch.setattr(signal_bot, "is_admin", lambda update: True)
+    monkeypatch.setattr(signal_bot, "ADMIN_COMMANDS_ONLY", False)
     monkeypatch.setattr(
         signal_bot.SafetyGate, "require_telegram_send", lambda: None
     )

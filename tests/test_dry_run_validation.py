@@ -11,6 +11,14 @@ import pytest
 BAGHDAD = ZoneInfo("Asia/Baghdad")
 
 
+@pytest.fixture(autouse=True)
+def _disable_admin_only_in_dry_run_tests(monkeypatch):
+    monkeypatch.setenv("ADMIN_COMMANDS_ONLY", "0")
+    for mod_name in ("gold_bot.gold_bot", "qawi_bot.signal_bot"):
+        mod = importlib.import_module(mod_name)
+        monkeypatch.setattr(mod, "ADMIN_COMMANDS_ONLY", False)
+
+
 def make_candles(count: int, interval_seconds: int, closed_bar_age_seconds: int) -> list[dict]:
     """Build normalized OHLC bars; every returned candle is closed."""
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)

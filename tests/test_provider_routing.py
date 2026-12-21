@@ -1,6 +1,15 @@
 """Regression tests for market-data provider coordinator routing."""
 import datetime as dt
 import importlib
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _disable_admin_only_in_routing_tests(monkeypatch):
+    monkeypatch.setenv("ADMIN_COMMANDS_ONLY", "0")
+    for mod_name in ("gold_bot.gold_bot", "qawi_bot.signal_bot"):
+        mod = importlib.import_module(mod_name)
+        monkeypatch.setattr(mod, "ADMIN_COMMANDS_ONLY", False)
 
 
 def _valid_candles(count, interval_seconds):

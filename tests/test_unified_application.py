@@ -307,7 +307,8 @@ def test_risk_and_ai_settings_are_namespaced_in_unified_mode(monkeypatch):
     assert forex_ai_setting("AI_SHADOW_ENABLED", "0") == "0"
 
 
-def test_real_engine_modules_build_one_application_without_starting_services():
+def test_real_engine_modules_build_one_application_without_starting_services(monkeypatch):
+    monkeypatch.delenv("ADMIN_COMMANDS_ONLY", raising=False)
     script = """
 import sys
 from pathlib import Path
@@ -359,6 +360,7 @@ def test_gold_shutdown_cancels_scanner_and_outbox_worker(monkeypatch):
     from gold_bot import gold_bot as gold
 
     monkeypatch.setattr(gold, "AUTO_SCANNER_ENABLED", True)
+    monkeypatch.setattr(gold, "ADMIN_COMMANDS_ONLY", False)
     monkeypatch.setattr(gold, "_AUTO_SCANNER_TASK", None)
     monkeypatch.setattr(gold, "_OUTBOX_TASK", None)
     monkeypatch.setattr(gold, "_BG_TASKS", set())
@@ -429,6 +431,7 @@ def test_forex_lifecycle_starts_and_stops_outbox_worker(monkeypatch):
     from qawi_bot import signal_bot as forex
 
     monkeypatch.setattr(forex, "_OUTBOX_TASK", None)
+    monkeypatch.setattr(forex, "ADMIN_COMMANDS_ONLY", False)
     monkeypatch.setattr(forex, "validate_risk_config", lambda pairs: (True, "ok"))
     lifecycle = []
     monkeypatch.setattr(forex, "start_tracker", lambda: lifecycle.append("start"))
@@ -465,6 +468,7 @@ def test_forex_lifecycle_starts_and_stops_outbox_worker(monkeypatch):
 
 def test_forex_shutdown_waits_for_background_tasks_before_tracker_close(monkeypatch):
     from qawi_bot import signal_bot as forex
+    monkeypatch.setattr(forex, "ADMIN_COMMANDS_ONLY", False)
 
     monkeypatch.setattr(forex, "_BG_TASKS", set())
     lifecycle = []
@@ -560,6 +564,7 @@ def test_standalone_engine_post_init_skips_tracker_in_dry_run(monkeypatch):
 
 def test_forex_standalone_main_exits_without_polling_in_dry_run(monkeypatch):
     from qawi_bot import signal_bot as forex
+    monkeypatch.setattr(forex, "ADMIN_COMMANDS_ONLY", False)
 
     monkeypatch.setenv("UNIFIED_DRY_RUN", "true")
     monkeypatch.setattr(forex, "Application", None, raising=False)
