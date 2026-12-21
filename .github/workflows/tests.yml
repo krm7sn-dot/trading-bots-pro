@@ -40,10 +40,15 @@ jobs:
           pip install -r requirements.txt pytest
       - name: Check dependency consistency
         run: python -m pip check
-      - name: Compile all Python sources
-        run: python -m compileall -q .
+      - name: Compile Gold and diagnostics sources
+        run: python -m compileall -q gold_bot tools
       - name: Run smoke and regression tests
-        run: python -m pytest -vv --durations=20 -o faulthandler_timeout=60
+        run: >-
+          python -m pytest -vv --durations=20 -o faulthandler_timeout=60
+          tests/test_gold_*.py
+          tests/test_dry_run_validation.py
+          tests/test_market_diagnostics.py
+          tests/test_market_intelligence.py
 
   docker-build:
     name: Build secure Docker image

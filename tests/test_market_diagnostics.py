@@ -151,6 +151,38 @@ def test_http_429_is_identified_without_exposing_request_url():
     assert secret_url not in str(error.value)
 
 
+def test_live_diagnostic_requests_runtime_minimum_history(monkeypatch):
+    module = load_diagnostics()
+    calls = []
+
+    def route(timeframe, count, **kwargs):
+        calls.append((timeframe, count, kwargs.get("minimum_candles")))
+        return [{"data_provider": "ctrader"}]
+
+    monkeypatch.setattr(module, "fetch_preferred_gold_candles", route)
+    monkeypatch.setattr(module, "fetch_calendar", lambda **kwargs: [])
+    monkeypatch.setattr(module, "fetch_headlines", lambda *args, **kwargs: [])
+
+    class Validator:
+        @staticmethod
+        def build_market_snapshot(*args, **kwargs):
+            return {
+                "data_quality": {
+                    "ltf_closed_bars": 62,
+                    "htf_closed_bars": 20,
+                    "fresh_headline_count": 0,
+                },
+                "economic_events": [],
+                "event_risk": "unknown",
+            }
+
+    monkeypatch.setattr(module, "_load_market_intelligence", lambda: Validator)
+    result = module.run_live_diagnostic("XAU/USD", "5min", "test-key")
+
+    assert result["status"] == "ok"
+    assert calls == [("5min", 80, 62), ("4h", 80, 20)]
+
+
 def test_calendar_rate_limit_degrades_diagnostics_and_keeps_event_risk_unknown(monkeypatch):
     module = load_diagnostics()
     candles = [

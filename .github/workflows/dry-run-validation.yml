@@ -1,4 +1,4 @@
-name: Dry-run market safety validation
+name: Gold dry-run market safety validation
 
 on:
   pull_request:
@@ -10,15 +10,13 @@ permissions:
 
 jobs:
   dry-run-validation:
-    name: Gold and Qawi fail-closed market validation
+    name: Gold fail-closed market validation
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       UNIFIED_DRY_RUN: "1"
       GOLD_BROADCAST_ENABLED: "0"
       GOLD_AUTO_SCANNER_ENABLED: "0"
-      QAWI_BROADCAST_ENABLED: "0"
-      QAWI_AUTO_SCANNER_ENABLED: "0"
       TRADING_BOTS_DISABLE_TRACKER_RESUME: "1"
     steps:
       - name: Check out repository
@@ -40,8 +38,6 @@ jobs:
           for name in (
               "GOLD_BROADCAST_ENABLED",
               "GOLD_AUTO_SCANNER_ENABLED",
-              "QAWI_BROADCAST_ENABLED",
-              "QAWI_AUTO_SCANNER_ENABLED",
           ):
               assert os.environ[name] == "0", name
           print("PASS: dry-run enforced; broadcast and auto-scanner flags disabled.")

@@ -44,7 +44,7 @@ def test_gold_environment_does_not_mutate_supplied_mapping(tmp_path):
 
 def test_gold_engine_environment_rejects_other_engines():
     with pytest.raises(ValueError):
-        current_engine_environment("forex")
+        current_engine_environment("another_engine")
 
 
 @pytest.mark.parametrize(

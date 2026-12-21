@@ -221,8 +221,12 @@ def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=Non
     now = dt.datetime.now(dt.timezone.utc).timestamp()
     # Reuse the exact Gold runtime route: cTrader Primary, Twelve Data
     # Fallback. The caller must pass the explicit read-only SafetyGate first.
-    lower = fetch_preferred_gold_candles(timeframe, 80, environ=os.environ)
-    higher = fetch_preferred_gold_candles("4h", 80, environ=os.environ)
+    lower = fetch_preferred_gold_candles(
+        timeframe, 80, environ=os.environ, minimum_candles=62
+    )
+    higher = fetch_preferred_gold_candles(
+        "4h", 80, environ=os.environ, minimum_candles=20
+    )
     if not lower or not higher:
         raise DiagnosticError(
             "cTrader Primary and Twelve Data Fallback could not provide fresh candles."

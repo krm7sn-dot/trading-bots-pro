@@ -156,6 +156,78 @@ def test_ctrader_failure_falls_back_to_complete_twelve_data_set_without_mixing()
     assert volume_profile_enabled(candles) is False
 
 
+def test_short_ctrader_history_falls_back_to_sufficient_twelve_data_history():
+    primary = _fresh_candles(count=20, volume_source="ctrader_tick_volume")
+    fallback_bars = _fresh_candles(count=70, volume_source="twelve_data")
+    calls = []
+
+    candles = fetch_preferred_gold_candles(
+        "5min", 70, environ=_env(), minimum_candles=62,
+        ctrader_fetcher=lambda *args, **kwargs: (calls.append("ctrader") or primary),
+        fallback_fetcher=lambda *args, **kwargs: (calls.append("twelve_data") or fallback_bars),
+    )
+
+    assert calls == ["ctrader", "twelve_data"]
+    assert len(candles) == 70
+    assert {item["data_provider"] for item in candles} == {"twelve_data"}
+
+
+def test_short_primary_and_fallback_history_fail_closed():
+    primary = _fresh_candles(count=20, volume_source="ctrader_tick_volume")
+    fallback_bars = _fresh_candles(count=30, volume_source="twelve_data")
+
+    candles = fetch_preferred_gold_candles(
+        "5min", 70, environ=_env(), minimum_candles=62,
+        ctrader_fetcher=lambda *args, **kwargs: primary,
+        fallback_fetcher=lambda *args, **kwargs: fallback_bars,
+    )
+
+    assert candles == []
+
+
+def test_htf_cache_refetches_when_cached_history_is_short_for_confirmation(monkeypatch):
+    from gold_bot import gold_bot as gold_module
+
+    now = 10_000.0
+    cached = _fresh_candles("4h", count=10, volume_source="ctrader_tick_volume")
+    refreshed = _fresh_candles("4h", count=20, volume_source="ctrader_tick_volume")
+    monkeypatch.setitem(
+        gold_module._HTF_CACHE, "4h", {"ts": now - 5, "candles": cached}
+    )
+    calls = []
+
+    def fetch(timeframe, outputsize, *, minimum_candles):
+        calls.append((timeframe, outputsize, minimum_candles))
+        return refreshed
+
+    monkeypatch.setattr(gold_module, "fetch_gold_candles", fetch)
+    result = gold_module.get_htf_gold("4h", now, minimum_candles=20)
+
+    assert result is refreshed
+    assert calls == [("4h", 60, 20)]
+
+
+def test_htf_cache_does_not_return_short_history_when_refetch_fails(monkeypatch):
+    from gold_bot import gold_bot as gold_module
+
+    now = 10_000.0
+    cached = _fresh_candles("4h", count=10, volume_source="ctrader_tick_volume")
+    monkeypatch.setitem(
+        gold_module._HTF_CACHE, "4h", {"ts": now - 5, "candles": cached}
+    )
+    calls = []
+
+    def fetch(timeframe, outputsize, *, minimum_candles):
+        calls.append(minimum_candles)
+        return []
+
+    monkeypatch.setattr(gold_module, "fetch_gold_candles", fetch)
+    result = gold_module.get_htf_gold("4h", now, minimum_candles=20)
+
+    assert calls == [20]
+    assert result == []
+
+
 def test_stale_ctrader_primary_is_rejected_before_fallback():
     stale = _fresh_candles(offset_seconds=4 * 3600, volume_source="ctrader_tick_volume")
     fallback_bars = _fresh_candles(volume_source="twelve_data")
