@@ -1184,8 +1184,11 @@ def test_risk_engine_rejects_stale_or_invalid_closed_candles():
 
     for bot in ("gold_bot", "qawi_bot"):
         risk = load(f"{bot}_risk_freshness", ROOT / bot / "risk_engine.py")
+        previous_ts = dt.datetime.fromtimestamp(
+            now - 180, dt.timezone.utc
+        ).isoformat()
         assert risk.check_candle_freshness(
-            [{"datetime": fresh_ts}, {"datetime": fresh_ts}], "1m", now=now
+            [{"datetime": previous_ts}, {"datetime": fresh_ts}], "1m", now=now
         )[0] is True
         assert risk.check_candle_freshness(
             [{"datetime": stale_ts}, {"datetime": stale_ts}], "1m", now=now
