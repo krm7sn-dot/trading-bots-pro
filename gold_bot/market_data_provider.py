@@ -11,7 +11,7 @@ from gold_bot.ctrader_provider import (
     CTraderConfigurationError, CTraderTransportError, fetch_ctrader_trendbars,
 )
 from gold_bot.market_data import normalize_candles, CandleNormalizationError
-from gold_bot.provider import request_json
+from gold_bot.provider import provider_environment_scope, request_json
 from gold_bot.risk_engine import check_candle_freshness
 
 
@@ -56,7 +56,8 @@ def _fetch_twelve_data(timeframe: str, outputsize: int, *, environ: Mapping[str,
         "https://api.twelvedata.com/time_series?" + query,
         headers={"User-Agent": "Zaqora-Gold/read-only-market-data"},
     )
-    payload = request_json("twelve_data", request, timeout=10)
+    with provider_environment_scope(environ):
+        payload = request_json("twelve_data", request, timeout=10)
     values = payload.get("values") if isinstance(payload, dict) else None
     if not isinstance(values, list) or len(values) < 10:
         raise ValueError("Twelve Data returned fewer than 10 candles.")
