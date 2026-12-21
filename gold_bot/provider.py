@@ -158,6 +158,38 @@ class ProviderCoordinator:
             if expires_at <= now:
                 self._remove_cache_entry(state, cache_key)
 
+    def run(self, provider: str, operation):
+        """Run a non-HTTP provider operation under the same per-provider rate/circuit boundary.
+
+        Used by cTrader's isolated TCP worker. The operation is serialized for
+        that provider so repeated timeframe requests cannot race its circuit
+        state or violate the configured minimum interval.
+        """
+        if not provider or not callable(operation):
+            raise ValueError("Provider name and callable operation are required.")
+        state = self._state(provider)
+        with state.lock:
+            now = self.clock()
+            if state.opened_until > now:
+                raise CircuitOpenError(f"{provider} circuit is open.")
+            delay = max(0.0, state.next_allowed - now)
+            state.next_allowed = max(state.next_allowed, now) + self.min_interval
+            if delay:
+                self.sleeper(delay)
+            try:
+                result = operation()
+            except BaseException as exc:
+                if _counts_toward_provider_circuit(exc):
+                    state.failures += 1
+                    if state.failures >= self.failure_threshold:
+                        state.opened_until = self.clock() + self.cooldown
+                        state.failures = 0
+                raise
+            else:
+                state.failures = 0
+                state.opened_until = 0.0
+                return result
+
     def request_bytes(self, provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
         if not provider or timeout <= 0:
             raise ValueError("Provider name and positive timeout are required.")
