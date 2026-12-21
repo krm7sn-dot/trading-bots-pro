@@ -184,12 +184,12 @@ def _rows_at_times(stamps):
 
 def test_gold_intraday_weekend_closure_is_still_accepted():
     friday = dt.datetime(2026, 12, 18, 20, 0, tzinfo=UTC)
-    monday = dt.datetime(2026, 12, 21, 20, 0, tzinfo=UTC)
+    sunday = dt.datetime(2026, 12, 20, 22, 0, tzinfo=UTC)
     stamps = [
         friday,
         friday + dt.timedelta(minutes=5),
-        monday,
-        monday + dt.timedelta(minutes=5),
+        sunday,
+        sunday + dt.timedelta(minutes=5),
     ]
     now = dt.datetime(2026, 12, 22, 12, 0, tzinfo=UTC).timestamp()
 
@@ -259,3 +259,31 @@ def test_gold_monthly_bars_use_calendar_month_close(timeframe):
     assert check_candle_freshness(
         completed, timeframe, now=month_close
     )[0]
+
+
+def test_gold_midweek_gap_that_crosses_weekend_is_rejected():
+    wednesday = dt.datetime(2026, 12, 16, 20, 0, tzinfo=UTC)
+    saturday = dt.datetime(2026, 12, 19, 20, 0, tzinfo=UTC)
+    stamps = [
+        wednesday,
+        wednesday + dt.timedelta(minutes=5),
+        saturday,
+        saturday + dt.timedelta(minutes=5),
+    ]
+    now = dt.datetime(2026, 12, 22, 12, 0, tzinfo=UTC).timestamp()
+
+    with pytest.raises(CandleNormalizationError, match="gap"):
+        normalize_candles(_rows_at_times(stamps), "5min", now=now)
+
+
+def test_gold_monthly_gap_with_a_missing_month_is_rejected():
+    rows = _rows_at_times([
+        dt.datetime(2026, 1, 1, tzinfo=UTC),
+        dt.datetime(2026, 2, 1, tzinfo=UTC),
+        dt.datetime(2026, 4, 1, tzinfo=UTC),
+        dt.datetime(2026, 5, 1, tzinfo=UTC),
+    ])
+    now = dt.datetime(2026, 6, 1, tzinfo=UTC).timestamp()
+
+    with pytest.raises(CandleNormalizationError, match="monthly candle gap"):
+        normalize_candles(rows, "1month", now=now)
