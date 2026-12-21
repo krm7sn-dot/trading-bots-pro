@@ -18,12 +18,28 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 from typing import Any
+from collections.abc import Mapping
 
 from gold_bot.safety import SafetyGate
 
 
 _TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 _DIAGNOSTIC_GET_SCOPE: ContextVar[bool] = ContextVar("diagnostic_get_scope", default=False)
+
+
+_PROVIDER_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "gold_provider_environment", default=None
+)
+
+
+@contextmanager
+def provider_environment_scope(environ: Mapping[str, str]):
+    """Apply an immutable caller config snapshot to provider SafetyGate checks."""
+    token = _PROVIDER_ENVIRONMENT.set(environ)
+    try:
+        yield
+    finally:
+        _PROVIDER_ENVIRONMENT.reset(token)
 
 
 @contextmanager
@@ -158,6 +174,38 @@ class ProviderCoordinator:
             if expires_at <= now:
                 self._remove_cache_entry(state, cache_key)
 
+    def run(self, provider: str, operation):
+        """Run a non-HTTP provider operation under the same per-provider rate/circuit boundary.
+
+        Used by cTrader's isolated TCP worker. The operation is serialized for
+        that provider so repeated timeframe requests cannot race its circuit
+        state or violate the configured minimum interval.
+        """
+        if not provider or not callable(operation):
+            raise ValueError("Provider name and callable operation are required.")
+        state = self._state(provider)
+        with state.lock:
+            now = self.clock()
+            if state.opened_until > now:
+                raise CircuitOpenError(f"{provider} circuit is open.")
+            delay = max(0.0, state.next_allowed - now)
+            state.next_allowed = max(state.next_allowed, now) + self.min_interval
+            if delay:
+                self.sleeper(delay)
+            try:
+                result = operation()
+            except BaseException as exc:
+                if _counts_toward_provider_circuit(exc):
+                    state.failures += 1
+                    if state.failures >= self.failure_threshold:
+                        state.opened_until = self.clock() + self.cooldown
+                        state.failures = 0
+                raise
+            else:
+                state.failures = 0
+                state.opened_until = 0.0
+                return result
+
     def request_bytes(self, provider: str, request: urllib.request.Request, *, timeout: float) -> bytes:
         if not provider or timeout <= 0:
             raise ValueError("Provider name and positive timeout are required.")
@@ -246,7 +294,11 @@ def request_json(provider: str, request: urllib.request.Request, *, timeout: flo
         SafetyGate.require_ai_provider()
     elif provider == "twelve_data":
         if not _diagnostic_get_allowed(provider, request):
-            SafetyGate.require_market_data()
+            environment = _PROVIDER_ENVIRONMENT.get()
+            if environment is None:
+                SafetyGate.require_market_data()
+            else:
+                SafetyGate.require_market_data(environ=environment)
     else:
         raise ValueError("Unsupported provider.")
     return DEFAULT_PROVIDER_COORDINATOR.request_json(provider, request, timeout=timeout)
@@ -257,7 +309,11 @@ def request_bytes(provider: str, request: urllib.request.Request, *, timeout: fl
     if provider not in {"economic_calendar", "forex_calendar", "market_news", "news_translation", "gold_quote"}:
         raise ValueError("Unsupported external-data provider.")
     if not _diagnostic_get_allowed(provider, request):
-        SafetyGate.require_external_access("external_http")
+        environment = _PROVIDER_ENVIRONMENT.get()
+        if environment is None:
+            SafetyGate.require_external_access("external_http")
+        else:
+            SafetyGate.require_external_access("external_http", environ=environment)
     return DEFAULT_PROVIDER_COORDINATOR.request_bytes(provider, request, timeout=timeout)
 
 

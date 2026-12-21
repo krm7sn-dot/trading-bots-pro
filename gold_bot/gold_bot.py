@@ -3,8 +3,7 @@ import logging
 from gold_bot.config import current_engine_environment, engine_env_get, parse_bool
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from gold_bot.safety import SafetyGate
-from gold_bot.provider import request_json
-from gold_bot.market_data import normalize_candles, CandleNormalizationError
+from gold_bot.market_data_provider import fetch_preferred_gold_candles
 from gold_bot.lifecycle import cancel_and_wait
 from gold_bot.persistence import SignalPersistenceError
 from gold_bot.atomic_json import atomic_write_json
@@ -25,8 +24,6 @@ import time
 import random
 import tempfile
 import asyncio
-import urllib.parse
-import urllib.request
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from gold_bot.pro_analyzer import MegaMarketAnalyzer
@@ -157,26 +154,13 @@ TF_CONFIG = {
 }
 
 def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
-    if ADMIN_COMMANDS_ONLY:
-        return []
-    api_base = "https://api." + "twelvedata.com" + "/time_series?"
-    params = urllib.parse.urlencode({
-        "symbol": "XAU/USD",
-        "interval": interval,
-        "outputsize": outputsize,
-        "apikey": TD_KEY,
-        "timezone": "Asia/Baghdad",
-    })
-    url = api_base + params
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    data = request_json("twelve_data", req, timeout=10)
-    if "values" not in data or len(data["values"]) < 10:
-        return []
-    try:
-        return normalize_candles(data["values"], interval)
-    except CandleNormalizationError as exc:
-        logging.warning("Gold candle payload rejected (%s)", type(exc).__name__)
-        return []
+    """Fetch a complete validated set from cTrader first, then Twelve Data."""
+    return fetch_preferred_gold_candles(
+        interval,
+        outputsize,
+        environ=_ENGINE_ENV,
+        admin_commands_only=ADMIN_COMMANDS_ONLY,
+    )
 
 def get_htf_gold(htf_interval: str, now: float) -> list[dict]:
     if not htf_interval:

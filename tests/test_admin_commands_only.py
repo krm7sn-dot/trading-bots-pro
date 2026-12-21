@@ -135,12 +135,16 @@ def test_admin_mode_skips_tracker_outbox_and_scanner_startup(bot, monkeypatch):
 
 def test_admin_mode_blocks_analysis_ai_and_market_data(bot, monkeypatch):
     kind, module = bot
-    monkeypatch.setattr(module, "request_json", lambda *_a, **_k: pytest.fail("market provider called"))
     monkeypatch.setattr(module, "analyze_market_with_gemini", lambda *_a, **_k: pytest.fail("Gemini called"))
     if kind == "gold":
+        def guarded_market_fetch(*_args, **kwargs):
+            assert kwargs.get("admin_commands_only") is True
+            return []
+        monkeypatch.setattr(module, "fetch_preferred_gold_candles", guarded_market_fetch)
         assert module.fetch_gold_candles("5min") == []
         direction, report = module.analyze_gold("5m")
     else:
+        monkeypatch.setattr(module, "request_json", lambda *_a, **_k: pytest.fail("market provider called"))
         direction, report = module.get_signal("EUR/USD", "1min")
     assert direction == "WAIT"
     assert "الإدارة فقط" in report
