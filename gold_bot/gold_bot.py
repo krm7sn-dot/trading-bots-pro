@@ -475,6 +475,9 @@ def main_menu(chat_id: int = 0):
 
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
+    if ADMIN_COMMANDS_ONLY:
+        logging.warning("Blocked signal delivery while ADMIN_COMMANDS_ONLY is enabled.")
+        return
     SafetyGate.require_telegram_send()
     img_path = os.path.join(RUNTIME_DIR, "images", f"{sig.lower()}.jpg")
     sent_media = False
