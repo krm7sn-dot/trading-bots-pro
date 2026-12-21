@@ -717,6 +717,10 @@ async def post_init(app):
 
 async def post_shutdown(app):
     global _AUTO_SCANNER_TASK, _OUTBOX_TASK
+    if ADMIN_COMMANDS_ONLY:
+        _AUTO_SCANNER_TASK = None
+        _OUTBOX_TASK = None
+        return
     scanner_task = _AUTO_SCANNER_TASK
     outbox_task = _OUTBOX_TASK
     _AUTO_SCANNER_TASK = None
@@ -839,7 +843,7 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     if not message:
         return
-    if TELEGRAM_POLLING_ONLY:
+    if TELEGRAM_POLLING_ONLY and not ADMIN_COMMANDS_ONLY:
         await update.message.reply_text(
             "🟢 Zaqora Gold — Telegram polling-only\n"
             "• Telegram: يعمل\n• السوق وواجهات البيانات: غير مستخدمة\n"
