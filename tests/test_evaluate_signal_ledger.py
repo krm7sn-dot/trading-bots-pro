@@ -96,8 +96,12 @@ def test_write_report_is_atomic_and_refuses_overwrite(tmp_path, monkeypatch):
     write_report(report, output)
     assert json.loads(output.read_text()) == report
     with pytest.raises(FileExistsError):
-        write_report(report, output)
-    assert write_report(report, output, overwrite=True) is None
+        write_report({"overall": {"trades": 99}}, output)
+    # Refusing an overwrite must preserve the original report.
+    assert json.loads(output.read_text(encoding="utf-8")) == report
+    replacement = {"overall": {"trades": 1}}
+    assert write_report(replacement, output, overwrite=True) is None
+    assert json.loads(output.read_text(encoding="utf-8")) == replacement
 
 
 def test_write_report_refuses_database_collision(tmp_path):
