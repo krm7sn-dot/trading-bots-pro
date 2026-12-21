@@ -1,6 +1,6 @@
 import datetime
 import logging
-from unified_bot.config import current_engine_environment, engine_env_get
+from unified_bot.config import current_engine_environment, engine_env_get, parse_bool
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from unified_bot.safety import SafetyGate
 from unified_bot.provider import request_json
@@ -58,6 +58,14 @@ TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
 AUTO_SCANNER_ENABLED = engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
 TELEGRAM_POLLING_ONLY = engine_env_get("TELEGRAM_POLLING_ONLY", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
+ADMIN_COMMANDS_ONLY = parse_bool(
+    engine_env_get("ADMIN_COMMANDS_ONLY", "0", _ENGINE_ENV),
+    name="ADMIN_COMMANDS_ONLY",
+    default=False,
+)
+if ADMIN_COMMANDS_ONLY:
+    AUTO_SCANNER_ENABLED = False
+    BROADCAST_ENABLED = False
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_DIR = os.path.abspath(
@@ -149,6 +157,8 @@ TF_CONFIG = {
 }
 
 def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
+    if ADMIN_COMMANDS_ONLY:
+        return []
     api_base = "https://api." + "twelvedata.com" + "/time_series?"
     params = urllib.parse.urlencode({
         "symbol": "XAU/USD",
@@ -190,6 +200,8 @@ def check_gold_psych_level(price: float) -> str:
     return "✅ بعيد عن المستويات النفسية (مساحة حركة مفتوحة)"
 
 def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
+    if ADMIN_COMMANDS_ONLY:
+        return "WAIT", "وضع الإدارة فقط مفعّل؛ تحليل السوق والإشارات محظوران."
     mode = mode if mode == "1M" else mode.lower()
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
@@ -326,6 +338,8 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
 
 def _run_gold_market_ai(mode, signal, report, context):
     """Read-only shadow analysis using fresh local caches only."""
+    if ADMIN_COMMANDS_ONLY:
+        return None
     if signal not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
 
@@ -494,6 +508,8 @@ def gold_outbox_messages(chat_id: int, sig: str, report: str):
 PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if ADMIN_COMMANDS_ONLY:
+        return
     if not is_admin(update):
         return
     if TELEGRAM_POLLING_ONLY and (not update.message or not update.message.text):
@@ -600,6 +616,9 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 
 async def auto_scanner_loop(app):
+    if ADMIN_COMMANDS_ONLY:
+        logging.info("ADMIN_COMMANDS_ONLY enabled; Gold scanner is blocked.")
+        return
     if not AUTO_SCANNER_ENABLED:
         logging.info("Gold auto scanner is disabled by configuration.")
         return
@@ -672,6 +691,9 @@ def _unified_dry_run_enabled() -> bool:
 
 async def post_init(app):
     global _AUTO_SCANNER_TASK, _OUTBOX_TASK
+    if ADMIN_COMMANDS_ONLY:
+        logging.info("ADMIN_COMMANDS_ONLY enabled; Gold tracker, outbox, scanner, broadcast, and AI remain disabled.")
+        return
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Gold tracker, outbox worker, and scanner remain stopped.")
         return
@@ -719,15 +741,30 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
     if not is_admin(update):
-        await update.message.reply_text('⛔ عذراً، هذا البوت خاص.')
+        if message:
+            await message.reply_text("⛔ عذراً، هذا البوت خاص. الوصول محصور بالمسؤول المعتمد.")
         return
-    await update.message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
+    if not message:
+        return
+    if ADMIN_COMMANDS_ONLY:
+        await message.reply_text(
+            "🛡️ Zaqora Gold — وضع الإدارة فقط\n"
+            "الأوامر المتاحة: /start و /health و /stats\n"
+            "تحليل السوق والإشارات والصور والماسح والبث وGemini متوقفة."
+        )
+        return
+    await message.reply_text("Welcome to Zaqora Gold", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
     query = update.callback_query
+    if ADMIN_COMMANDS_ONLY:
+        if query:
+            await query.answer("🛡️ وضع الإدارة فقط: أزرار التحليل والإشارات محظورة.")
+        return
     cid = query.message.chat_id
     if TELEGRAM_POLLING_ONLY:
         await query.answer("🧪 وضع الاختبار فقط؛ التحليل والإشارات متوقفان.")
@@ -795,7 +832,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update) or not update.message:
+    message = update.effective_message
+    if not is_admin(update):
+        if message:
+            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        return
+    if not message:
         return
     if TELEGRAM_POLLING_ONLY:
         await update.message.reply_text(
@@ -820,13 +862,18 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         risk_status="valid" if risk_valid else "invalid",
         risk_reason=risk_reason,
     )
-    await update.message.reply_text(
+    await message.reply_text(
         format_health_report("Zaqora Gold", snapshot)
     )
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
     if not is_admin(update):
+        if message:
+            await message.reply_text("⛔ هذا الأمر متاح للمسؤول المعتمد فقط.")
+        return
+    if not message:
         return
     grouped, last5 = fetch_stats_snapshot()
 
@@ -869,31 +916,57 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     daily_risk = evaluate_daily_risk(DB_PATH, ("Zaqora Gold", "Zaqora", "Zaqora_Radar"), required_symbols=("XAU/USD",))
     lines.append(format_daily_risk_report(daily_risk, "Zaqora Gold"))
-    await update.message.reply_text("\n".join(lines).replace("**", ""))
+    await message.reply_text("\n".join(lines).replace("**", ""))
 
-if __name__ == "__main__":
-    # Standalone entrypoints must use the same dotenv snapshot as their engine
-    # configuration for both the dry-run decision and all provider gates.
-    _configure_standalone_safety()
-    if TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled():
-        raise SystemExit("TELEGRAM_POLLING_ONLY requires UNIFIED_DRY_RUN=1.")
-    if _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY:
-        print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
-        raise SystemExit(0)
-    if not BOT_TOKEN:
-        raise SystemExit("GOLD_BOT_TOKEN is missing. Copy .env.example to .env and set it.")
-    if not ADMIN_ID:
-        raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
-    if not TD_KEY:
-        raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
-    app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
+def admin_only_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if not message:
+        return
+    if not is_admin(update):
+        await message.reply_text("⛔ عذراً، الوصول محصور بالمسؤول المعتمد.")
+    else:
+        await message.reply_text(
+            "🛡️ وضع الإدارة فقط مفعّل. الأوامر المتاحة: /start و /health و /stats."
+        )
+
+
+def register_handlers(app) -> None:
+    """Register only the minimal command surface when admin-only mode is active."""
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CommandHandler("health", health_cmd))
+    if ADMIN_COMMANDS_ONLY:
+        app.add_handler(MessageHandler(filters.COMMAND, admin_only_reject_command))
+        return
     app.add_handler(CallbackQueryHandler(on_button))
-    app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
-    print("Zaqora Gold (All 9 Timeframes) is running...")
-    if not TELEGRAM_POLLING_ONLY:
+    app.add_handler(MessageHandler(
+        ((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)),
+        save_custom_media,
+    ))
+
+
+if __name__ == "__main__":
+    _configure_standalone_safety()
+    if ADMIN_COMMANDS_ONLY:
+        if not _unified_dry_run_enabled():
+            raise SystemExit("ADMIN_COMMANDS_ONLY requires UNIFIED_DRY_RUN=1.")
+    elif TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled():
+        raise SystemExit("TELEGRAM_POLLING_ONLY requires UNIFIED_DRY_RUN=1.")
+    elif _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY:
+        print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
+        raise SystemExit(0)
+    if not BOT_TOKEN:
+        raise SystemExit("GOLD_BOT_TOKEN is missing. Set the dedicated token in gold_bot/.env.")
+    if not ADMIN_ID:
+        raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
+    if not TD_KEY and not (ADMIN_COMMANDS_ONLY or TELEGRAM_POLLING_ONLY):
+        raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
+    app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
+    register_handlers(app)
+    print("Zaqora Gold is running in restricted admin-only mode..." if ADMIN_COMMANDS_ONLY else "Zaqora Gold (All 9 Timeframes) is running...")
+    if ADMIN_COMMANDS_ONLY:
+        SafetyGate.require_admin_polling(admin_commands_only=True)
+    elif not TELEGRAM_POLLING_ONLY:
         SafetyGate.require_polling()
     else:
         logging.warning(
@@ -901,5 +974,3 @@ if __name__ == "__main__":
             "while market analysis, signal generation, workers, scanner, and broadcast remain disabled."
         )
     app.run_polling(drop_pending_updates=False)
-
-
