@@ -20,6 +20,7 @@ sys.path.insert(0, str(repo))
 
 import unified_bot.config as config
 config.ROOT = config_root
+config.Path.home = lambda: config_root
 
 from gold_bot import signal_tracker as gold
 from qawi_bot import signal_tracker as forex
