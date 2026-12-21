@@ -51,7 +51,7 @@ def test_forming_bar_excluded():
 
 def test_internal_gap_rejected():
     rows,now=bars()
-    t=dt.datetime.fromisoformat(rows[4]["datetime"].replace("Z","+00:00"))+dt.timedelta(hours=2)
+    t=dt.datetime.fromtimestamp(now-7000,dt.timezone.utc)
     rows[4]["datetime"]=t.isoformat()
     with pytest.raises(CandleNormalizationError,match="gap"): normalize_candles(rows,"5min",now=now)
 
@@ -98,7 +98,10 @@ def test_freshness_accepts_timestamp_alias_for_last_normalized_bar(risk_module):
     from gold_bot.risk_engine import check_candle_freshness as gold_freshness
     from qawi_bot.risk_engine import check_candle_freshness as forex_freshness
     now=dt.datetime(2026,12,21,12,0,tzinfo=UTC).timestamp()
-    candles=[{"timestamp":now-300,"open":1,"high":2,"low":1,"close":2}]
+    candles=[
+        {"timestamp":now-600,"open":1,"high":2,"low":1,"close":2},
+        {"timestamp":now-300,"open":1,"high":2,"low":1,"close":2},
+    ]
     checker=gold_freshness if risk_module=="gold" else forex_freshness
     assert checker(candles,"5min",now=now)[0]
 

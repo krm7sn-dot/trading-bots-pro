@@ -1,12 +1,31 @@
 """Regression tests for market-data provider coordinator routing."""
+import datetime as dt
 import importlib
+
+
+def _valid_candles(count, interval_seconds):
+    now = dt.datetime.now(dt.timezone.utc)
+    start = now - dt.timedelta(seconds=(count + 2) * interval_seconds)
+    rows = []
+    for index in range(count):
+        stamp = start + dt.timedelta(seconds=index * interval_seconds)
+        rows.append({
+            "datetime": stamp.isoformat().replace("+00:00", "Z"),
+            "open": "1.10000",
+            "high": "1.10100",
+            "low": "1.09900",
+            "close": "1.10050",
+            "volume": "100",
+            "volume_source": "exchange_real",
+        })
+    return rows
 
 
 def test_gold_candles_use_shared_provider_coordinator(monkeypatch):
     module = importlib.import_module("gold_bot.gold_bot")
     calls = []
     monkeypatch.setattr(module, "TD_KEY", "test-key")
-    monkeypatch.setattr(module, "request_json", lambda provider, request, *, timeout: (calls.append((provider, timeout, request.full_url)) or {"values": [{"close": str(i)} for i in range(10)]}))
+    monkeypatch.setattr(module, "request_json", lambda provider, request, *, timeout: (calls.append((provider, timeout, request.full_url)) or {"values": _valid_candles(10, 300)}))
     candles = module.fetch_gold_candles("5min", 10)
     assert len(candles) == 10
     assert calls[0][0:2] == ("twelve_data", 10)
@@ -18,7 +37,7 @@ def test_forex_h4_candles_use_shared_provider_coordinator(monkeypatch):
     calls = []
     monkeypatch.setattr(module, "TD_KEY", "test-key")
     monkeypatch.setattr(module, "_H4_CACHE", {})
-    monkeypatch.setattr(module, "request_json", lambda provider, request, *, timeout: (calls.append((provider, timeout, request.full_url)) or {"values": [{"close": str(i)} for i in range(20)]}))
+    monkeypatch.setattr(module, "request_json", lambda provider, request, *, timeout: (calls.append((provider, timeout, request.full_url)) or {"values": _valid_candles(20, 14400)}))
     candles = module._fetch_h4_candles("EUR/USD", 123.0)
     assert len(candles) == 20
     assert calls[0][0:2] == ("twelve_data", 8)
