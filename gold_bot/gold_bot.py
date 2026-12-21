@@ -153,13 +153,19 @@ TF_CONFIG = {
     "1M":    ("1month", "🗓️ 1M", "1month", 3600),
 }
 
-def fetch_gold_candles(interval: str, outputsize: int = 70) -> list[dict]:
+def fetch_gold_candles(
+    interval: str,
+    outputsize: int = 70,
+    *,
+    minimum_candles: int = 10,
+) -> list[dict]:
     """Fetch a complete validated set from cTrader first, then Twelve Data."""
     return fetch_preferred_gold_candles(
         interval,
         outputsize,
         environ=_ENGINE_ENV,
         admin_commands_only=ADMIN_COMMANDS_ONLY,
+        minimum_candles=minimum_candles,
     )
 
 def get_htf_gold(htf_interval: str, now: float) -> list[dict]:
@@ -167,7 +173,7 @@ def get_htf_gold(htf_interval: str, now: float) -> list[dict]:
         return []
     if htf_interval in _HTF_CACHE and (now - _HTF_CACHE[htf_interval]["ts"]) < 1800:
         return _HTF_CACHE[htf_interval]["candles"]
-    candles = fetch_gold_candles(htf_interval, 60)
+    candles = fetch_gold_candles(htf_interval, 60, minimum_candles=20)
     if candles:
         _HTF_CACHE[htf_interval] = {"ts": now, "candles": candles}
     return _HTF_CACHE.get(htf_interval, {}).get("candles", [])
@@ -198,9 +204,9 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
     if mode == "multi":
         h4_candles = get_htf_gold("4h", now)
         d1_candles = get_htf_gold("1day", now)
-        c_5m = fetch_gold_candles("5min", 70)
-        c_15m = fetch_gold_candles("15min", 70)
-        c_1h = fetch_gold_candles("1h", 70)
+        c_5m = fetch_gold_candles("5min", 70, minimum_candles=62)
+        c_15m = fetch_gold_candles("15min", 70, minimum_candles=62)
+        c_1h = fetch_gold_candles("1h", 70, minimum_candles=62)
         if not c_5m or not c_15m or not c_1h:
             return "WAIT", "تعذر جلب بيانات الفريمات المتعددة للذهب حالياً."
         for frame, frame_tf in ((c_5m, "5min"), (c_15m, "15min"), (c_1h, "1h")):
@@ -251,7 +257,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
         return final_sig, report
 
     api_tf, label, htf_ref, _ = TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))
-    candles = fetch_gold_candles(api_tf, 70)
+    candles = fetch_gold_candles(api_tf, 70, minimum_candles=62)
     if not candles:
         return "WAIT", f"تعذر جلب بيانات فريم {label} حالياً، حاول بعد لحظات."
     fresh, freshness_reason = check_candle_freshness(candles, api_tf)
