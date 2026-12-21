@@ -21,7 +21,7 @@ _INTERVALS = {
     "1M": 2592000, "1month": 2592000,
 }
 _REAL_VOLUME_SOURCES = {"real", "provider_real", "exchange_real", "tick_real"}
-_MAX_WEEKEND_CLOSURE_SECONDS = 3 * 24 * 60 * 60
+_MAX_WEEKEND_CLOSURE_SECONDS = 60 * 60 * 60
 
 
 class CandleNormalizationError(ValueError):
@@ -187,10 +187,10 @@ def normalize_candles(
         dt.datetime.fromisoformat(row["datetime"].replace("Z", "+00:00"))
         for row in rows
     ]
-    tolerance_base = 31 * 24 * 60 * 60 if str(timeframe) in _MONTHLY_TIMEFRAMES else interval
+    monthly = str(timeframe) in _MONTHLY_TIMEFRAMES
     tolerance = max(
-        tolerance_base * float(gap_tolerance_intervals),
-        tolerance_base + 1,
+        interval * float(gap_tolerance_intervals),
+        interval + 1,
     )
     for left, right in zip(parsed, parsed[1:]):
         delta = (right - left).total_seconds()
@@ -198,15 +198,28 @@ def normalize_candles(
             raise CandleNormalizationError(
                 "timestamps are not strictly increasing"
             )
+
+        if monthly:
+            month_delta = (
+                (right.year - left.year) * 12 + right.month - left.month
+            )
+            if month_delta != 1:
+                raise CandleNormalizationError(
+                    "unexpected monthly candle gap"
+                )
+            continue
+
         if delta <= tolerance:
             continue
 
         # Intraday feeds legitimately pause for the weekly market closure.
-        # Bound that exception so a missing week (or longer) cannot pass merely
-        # because the gap happens to span Saturday or Sunday.
+        # Only a Friday-to-Sunday/Monday transition is eligible; a gap that
+        # starts midweek must not be excused merely because it crosses Saturday.
         weekend_limit = _MAX_WEEKEND_CLOSURE_SECONDS + (2 * interval)
         weekend_gap = (
             interval < 86400
+            and left.weekday() == 4
+            and right.weekday() in {6, 0}
             and delta <= weekend_limit
             and _crosses_weekend(left, right)
         )
