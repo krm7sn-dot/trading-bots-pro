@@ -276,3 +276,21 @@ def test_analysis_returns_wait_when_both_market_data_sources_fail(monkeypatch):
 
     assert signal == "WAIT"
     assert "تعذر جلب بيانات" in report
+
+
+def test_gold_environment_snapshot_blocks_fallback_even_if_process_env_allows_it(monkeypatch):
+    calls = []
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda *args, **kwargs: (calls.append(True) or None),
+    )
+
+    candles = fetch_preferred_gold_candles(
+        "5min", 70,
+        environ=_env(UNIFIED_DRY_RUN="1"),
+        ctrader_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("primary unavailable")),
+    )
+
+    assert candles == []
+    assert calls == []
