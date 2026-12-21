@@ -12,10 +12,10 @@ BAGHDAD = ZoneInfo("Asia/Baghdad")
 
 
 def make_candles(count: int, interval_seconds: int, closed_bar_age_seconds: int) -> list[dict]:
-    """Build deterministic-shaped OHLC bars; the penultimate bar is closed."""
+    """Build normalized OHLC bars; every returned candle is closed."""
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     closed_bar_time = now - timedelta(seconds=closed_bar_age_seconds)
-    first_time = closed_bar_time - timedelta(seconds=(count - 2) * interval_seconds)
+    first_time = closed_bar_time - timedelta(seconds=(count - 1) * interval_seconds)
     candles = []
     price = 1.1000
     for index in range(count):
