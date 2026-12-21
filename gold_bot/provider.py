@@ -19,7 +19,7 @@ import urllib.request
 from urllib.parse import urlsplit
 from typing import Any
 
-from unified_bot.safety import SafetyGate
+from gold_bot.safety import SafetyGate
 
 
 _TRANSIENT_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})

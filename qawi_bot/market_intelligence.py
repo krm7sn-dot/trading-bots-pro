@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from unified_bot.market_education import build_methodology_context
+from qawi_bot.market_education import build_methodology_context
 
 VALID_REGIMES = {"trending", "ranging", "volatile", "unclear"}
 VALID_BIASES = {"bullish", "bearish", "neutral"}

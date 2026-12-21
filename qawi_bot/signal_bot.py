@@ -1,13 +1,13 @@
-from unified_bot.config import current_engine_environment, engine_env_get, parse_bool
+from qawi_bot.config import current_engine_environment, engine_env_get, parse_bool
 from qawi_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
-from unified_bot.safety import SafetyGate
-from unified_bot.provider import request_json
-from unified_bot.market_data import normalize_candles, CandleNormalizationError
-from unified_bot.lifecycle import cancel_and_wait
-from unified_bot.persistence import SignalPersistenceError
-from unified_bot.atomic_json import atomic_write_json
-from unified_bot.health import build_health_snapshot, format_health_report
-from unified_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
+from qawi_bot.safety import SafetyGate
+from qawi_bot.provider import request_json
+from qawi_bot.market_data import normalize_candles, CandleNormalizationError
+from qawi_bot.lifecycle import cancel_and_wait
+from qawi_bot.persistence import SignalPersistenceError
+from qawi_bot.atomic_json import atomic_write_json
+from qawi_bot.health import build_health_snapshot, format_health_report
+from qawi_bot.telegram_outbox import persist_signal_and_dispatch, telegram_message, run_outbox_worker
 from qawi_bot.otc_storage import load_otc_data, save_otc_data
 from qawi_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
 from qawi_bot.ai_validator import analyze_market_with_gemini

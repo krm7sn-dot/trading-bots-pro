@@ -73,17 +73,17 @@ def test_delivery_failure_does_not_rewrite_successful_persistence():
 
 
 @pytest.mark.parametrize(
-    ("relative_path", "minimum_call_sites"),
+    ("relative_path", "package", "minimum_call_sites"),
     [
-        ("gold_bot/gold_bot.py", 3),
-        ("qawi_bot/signal_bot.py", 3),
+        ("gold_bot/gold_bot.py", "gold_bot", 3),
+        ("qawi_bot/signal_bot.py", "qawi_bot", 3),
     ],
 )
-def test_directional_signal_handlers_use_transactional_outbox(relative_path, minimum_call_sites):
+def test_directional_signal_handlers_use_transactional_outbox(relative_path, package, minimum_call_sites):
     from pathlib import Path
 
     source = (Path(__file__).resolve().parents[1] / relative_path).read_text(encoding="utf-8")
-    assert "from unified_bot.telegram_outbox import" in source
+    assert f"from {package}.telegram_outbox import" in source
     call_sites = (
         source.count("await persist_signal_and_dispatch(")
         + source.count("await persist_signal_deliveries_and_dispatch(")

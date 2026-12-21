@@ -69,7 +69,7 @@ def test_otc_storage_uses_isolated_temp_files_for_concurrent_writers(tmp_path):
 
 
 def test_otc_storage_cleans_temp_file_after_replace_failure(tmp_path, monkeypatch):
-    from unified_bot import atomic_json
+    from qawi_bot import atomic_json
 
     path = tmp_path / "otc_closes.json"
 

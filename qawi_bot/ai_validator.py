@@ -4,15 +4,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-from unified_bot.config import current_engine_environment, engine_env_get
+from qawi_bot.config import current_engine_environment, engine_env_get
 from pathlib import Path
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from unified_bot.safety import SafetyGate
-from unified_bot.provider import request_json
+from qawi_bot.safety import SafetyGate
+from qawi_bot.provider import request_json
 
 _ENGINE_PREFIX = "QAWI"
 _ENGINE_ENV = current_engine_environment("forex")

@@ -1,6 +1,6 @@
 import time
 import urllib.request
-from unified_bot.provider import request_bytes
+from qawi_bot.provider import request_bytes
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse

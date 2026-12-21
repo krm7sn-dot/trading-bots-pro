@@ -1,5 +1,5 @@
 import datetime
-from unified_bot.market_session import is_rollover_window
+from qawi_bot.market_session import is_rollover_window
 import numpy as np
 
 class ForexUltraEngine:

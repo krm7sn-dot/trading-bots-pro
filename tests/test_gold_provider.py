@@ -99,7 +99,7 @@ def test_provider_coordinator_does_not_share_dedupe_between_providers(monkeypatc
 @pytest.mark.parametrize("provider", ["gemini", "twelve_data"])
 def test_public_provider_boundary_blocks_network_in_dry_run(monkeypatch, provider):
     from gold_bot import provider as provider_module
-    from unified_bot.safety import SafetyGateBlocked
+    from gold_bot.safety import SafetyGateBlocked
 
     calls = []
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")

@@ -2,14 +2,14 @@ import datetime
 import logging
 from gold_bot.config import current_engine_environment, engine_env_get, parse_bool
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
-from unified_bot.safety import SafetyGate
+from gold_bot.safety import SafetyGate
 from gold_bot.provider import request_json
 from gold_bot.market_data import normalize_candles, CandleNormalizationError
 from gold_bot.lifecycle import cancel_and_wait
-from unified_bot.persistence import SignalPersistenceError
+from gold_bot.persistence import SignalPersistenceError
 from gold_bot.atomic_json import atomic_write_json
 from gold_bot.health import build_health_snapshot, format_health_report
-from unified_bot.telegram_outbox import (
+from gold_bot.telegram_outbox import (
     persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
     telegram_message, run_outbox_worker,
 )
