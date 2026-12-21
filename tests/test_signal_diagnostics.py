@@ -128,7 +128,7 @@ def test_diagnostic_report_never_claims_approved_direction(monkeypatch):
                         lambda mins: {"available": True, "danger": False, "message": "safe"})
     monkeypatch.setattr(module, "analyze_gold_multi_candles",
                         lambda candles: {"signal": "CALL", "reason": "test", "frames": {"5m": {"signal": "CALL"}}})
-    monkeypatch.setattr(module, "validate_risk_config", lambda symbols: (True, "valid"))
+    monkeypatch.setattr(module, "validate_risk_config", lambda symbols, *, environ=None: (True, "valid"))
     result = module.run_diagnostic()
     assert result["technical_candidate"] == "CALL"
     assert result["final_decision"] == "WAIT"
@@ -196,3 +196,52 @@ def test_gold_scoped_risk_costs_take_precedence_over_legacy_key(monkeypatch):
         },
     )
     assert risk_engine.validate_risk_config(("XAU/USD",))[0] is False
+
+
+
+def test_diagnostic_risk_validation_uses_gold_dotenv_snapshot(monkeypatch):
+    module = load_tool()
+    from types import SimpleNamespace
+
+    expected = {
+        "ZAQORA_UNIFIED_MODE": "1",
+        "GOLD_RISK_COSTS_JSON": '{"XAU/USD":{"spread_price":0.25,"commission_bps_round_turn":0}}',
+    }
+    monkeypatch.setattr(module, "_environment", lambda: ({}, "dummy"))
+    monkeypatch.setattr(module, "diagnostic_readonly_get_scope", lambda: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(module, "_fetch_candles", lambda interval, key: [{"close": 1.0}])
+    monkeypatch.setattr(module, "_fetch_calendar", lambda: [])
+    monkeypatch.setattr(module, "check_gold_news_status",
+                        lambda mins: {"available": True, "danger": False, "message": "safe"})
+    monkeypatch.setattr(module, "analyze_gold_multi_candles",
+                        lambda candles: {"signal": "WAIT", "reason": "test", "frames": {}})
+    monkeypatch.setattr(module, "load_engine_config",
+                        lambda name, base: SimpleNamespace(values=expected))
+    captured = {}
+    def validate(symbols, *, environ=None):
+        captured["symbols"] = symbols
+        captured["environ"] = environ
+        return True, "risk configuration valid"
+    monkeypatch.setattr(module, "validate_risk_config", validate)
+
+    result = module.run_diagnostic()
+    assert captured["symbols"] == ("XAU/USD",)
+    assert captured["environ"] is expected
+    assert result["risk_config_valid"] is True
+    assert result["risk_config_source"].startswith("gold_bot/.env")
+
+
+def test_risk_validation_can_use_explicit_snapshot_instead_of_runtime_environment(monkeypatch):
+    from gold_bot import risk_engine
+
+    monkeypatch.setattr(
+        risk_engine, "_ENGINE_ENV",
+        {"ZAQORA_UNIFIED_MODE": "1", "GOLD_RISK_COSTS_JSON": "{malformed"},
+    )
+    dotenv_snapshot = {
+        "ZAQORA_UNIFIED_MODE": "1",
+        "GOLD_RISK_COSTS_JSON": '{"XAU/USD":{"spread_price":0.25,"commission_bps_round_turn":0}}',
+    }
+    assert risk_engine.validate_risk_config(
+        ("XAU/USD",), environ=dotenv_snapshot
+    ) == (True, "risk configuration valid")
