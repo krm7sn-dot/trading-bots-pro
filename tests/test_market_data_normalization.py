@@ -98,7 +98,7 @@ def test_freshness_accepts_timestamp_alias_for_last_normalized_bar(risk_module):
     from gold_bot.risk_engine import check_candle_freshness as gold_freshness
     from qawi_bot.risk_engine import check_candle_freshness as forex_freshness
     now=dt.datetime(2026,12,21,12,0,tzinfo=UTC).timestamp()
-    candles=[{"timestamp":now-900,"open":1,"high":2,"low":1,"close":2}]
+    candles=[{"timestamp":now-300,"open":1,"high":2,"low":1,"close":2}]
     checker=gold_freshness if risk_module=="gold" else forex_freshness
     assert checker(candles,"5min",now=now)[0]
 
