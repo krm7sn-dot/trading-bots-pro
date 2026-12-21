@@ -260,3 +260,16 @@ def test_unified_dry_run_blocks_both_primary_and_fallback_without_network(monkey
 
     assert candles == []
     assert calls == []
+
+
+def test_analysis_returns_wait_when_both_market_data_sources_fail(monkeypatch):
+    from gold_bot import gold_bot
+
+    monkeypatch.setattr(gold_bot, "ADMIN_COMMANDS_ONLY", False)
+    monkeypatch.setattr(gold_bot, "fetch_gold_candles", lambda *args, **kwargs: [])
+    gold_bot._CACHE.clear()
+
+    signal, report = gold_bot.analyze_gold("5m")
+
+    assert signal == "WAIT"
+    assert "تعذر جلب بيانات" in report
