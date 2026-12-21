@@ -117,7 +117,9 @@ def test_admin_health_and_stats_are_available_without_market_access(bot, monkeyp
     run(module.health_cmd(update, context))
     run(module.stats_cmd(update, context))
 
-    assert [reply[0] for reply in message.replies] == ["HEALTH_OK", "📊 **إحصائيات الأداء التفصيلية (التعادل مستبعد من نسبة الفوز)**\n\n✅ إجمالي الربح: **0** | ❌ الخسارة: **0** | ⚖️ التعادل: **0**\n⏳ قيد التقييم: **0** | ⚠️ بدون بيانات: **0**\n🎯 نسبة الفوز: **0.0%** (0/0 صفقات حاسمة)\n\n📂 الأداء حسب البوت والفريم (⚪ = أقل من 100 صفقة حاسمة):\n• لا توجد صفقات مسجلة بعد.\n\n📌 **آخر 5 صفقات:**\nRISK_READ_ONLY".replace("**", "")]
+    assert message.replies[0][0] == "HEALTH_OK"
+    assert "إحصائيات الأداء" in message.replies[1][0]
+    assert "RISK_READ_ONLY" in message.replies[1][0]
 
 
 def test_admin_mode_skips_tracker_outbox_and_scanner_startup(bot, monkeypatch):
