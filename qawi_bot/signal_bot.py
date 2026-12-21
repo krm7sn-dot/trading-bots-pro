@@ -1079,6 +1079,9 @@ async def post_init(app) -> None:
 
 async def post_shutdown(app) -> None:
     global _OUTBOX_TASK
+    if ADMIN_COMMANDS_ONLY:
+        _OUTBOX_TASK = None
+        return
     outbox_task = _OUTBOX_TASK
     _OUTBOX_TASK = None
     try:
