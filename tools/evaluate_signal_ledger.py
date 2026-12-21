@@ -357,9 +357,29 @@ def write_report(
         else:
             try:
                 os.link(temporary, output)
+            except AttributeError:
+                # Some Android/Python builds omit hard-link support. Reserve the
+                # destination exclusively before atomically replacing the
+                # placeholder with the fully flushed temporary file.
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                reserve_fd = os.open(output, flags, 0o600)
+                try:
+                    os.replace(temporary, output)
+                except Exception:
+                    try:
+                        reserved = os.fstat(reserve_fd)
+                        current = os.stat(output, follow_symlinks=False)
+                        if (reserved.st_dev, reserved.st_ino) == (current.st_dev, current.st_ino):
+                            os.unlink(output)
+                    except OSError:
+                        pass
+                    raise
+                finally:
+                    os.close(reserve_fd)
             except FileExistsError:
                 raise FileExistsError("output already exists") from None
-            temporary.unlink(missing_ok=True)
+            else:
+                temporary.unlink(missing_ok=True)
     except Exception:
         temporary.unlink(missing_ok=True)
         raise

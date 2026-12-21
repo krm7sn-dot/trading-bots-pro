@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -87,7 +88,9 @@ def test_evaluate_signal_ledger_validates_inputs(tmp_path):
         evaluate_signal_ledger(db, {}, since=1.5)
 
 
-def test_write_report_is_atomic_and_refuses_overwrite(tmp_path):
+def test_write_report_is_atomic_and_refuses_overwrite(tmp_path, monkeypatch):
+    # Android/Termux Python builds may not expose os.link.
+    monkeypatch.delattr(os, "link", raising=False)
     report = {"overall": {"trades": 0}}
     output = tmp_path / "report.json"
     write_report(report, output)
