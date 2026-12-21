@@ -56,7 +56,7 @@ class FakeResponse:
 def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_path):
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
     set_shadow_enabled(monkeypatch, False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(tmp_path / "audit.log"))
     for bot in ("gold_bot", "qawi_bot"):
         module = load_validator(bot, f"{bot}_shadow_off")
@@ -70,7 +70,7 @@ def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_pat
 def test_missing_key_fails_open_to_original_direction_and_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
     set_shadow_enabled(monkeypatch, True)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     audit = tmp_path / "missing-key.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
@@ -154,7 +154,7 @@ def _market_ai_payload():
 def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
     monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
     set_shadow_enabled(monkeypatch, False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     audit = tmp_path / "new-analyzer-off.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
@@ -178,7 +178,7 @@ def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
 def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_ENABLED", "1")
     set_shadow_enabled(monkeypatch, True)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     audit = tmp_path / "new-analyzer-missing-key.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
