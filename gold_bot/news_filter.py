@@ -1,7 +1,7 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
-from unified_bot.provider import request_bytes, request_json, request_json_data
-from unified_bot.config import current_engine_environment, engine_env_get
+from gold_bot.provider import request_bytes, request_json, request_json_data
+from gold_bot.config import current_engine_environment, engine_env_get
 
 _ENGINE_ENV = current_engine_environment("gold")
 from pathlib import Path

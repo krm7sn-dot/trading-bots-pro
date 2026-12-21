@@ -1,0 +1,166 @@
+import datetime as dt
+
+import pytest
+
+from gold_bot.market_data import (
+    CandleNormalizationError,
+    normalize_candles,
+)
+
+UTC = dt.timezone.utc
+
+
+def bars(count=8, interval=300, now=None):
+    now = now or dt.datetime(
+        2026, 12, 21, 12, 0, tzinfo=UTC
+    ).timestamp()
+    start = now - (count + 2) * interval
+    rows = []
+
+    for i in range(count):
+        stamp = dt.datetime.fromtimestamp(
+            start + i * interval, UTC
+        )
+        rows.append({
+            "datetime": stamp.isoformat().replace("+00:00", "Z"),
+            "open": "2650.123456789",
+            "high": "2652.123456789",
+            "low": "2649.123456789",
+            "close": "2651.123456789",
+            "volume": "12.75",
+            "volume_source": "exchange_real",
+        })
+
+    return rows, now
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_gold_normalization_returns_ascending_order(reverse):
+    rows, now = bars()
+    payload = list(reversed(rows)) if reverse else rows
+
+    result = normalize_candles(payload, "5min", now=now)
+    stamps = [row["datetime"] for row in result]
+
+    assert stamps == sorted(stamps)
+    assert len(result) == len(rows)
+
+
+def test_gold_decimal_prices_and_real_volume_are_preserved():
+    rows, now = bars()
+    result = normalize_candles(rows, "5min", now=now)
+
+    assert result[-1]["close"] == float("2651.123456789")
+    assert result[-1]["volume"] == 12.75
+    assert result[-1]["volume_source"] == "exchange_real"
+
+
+@pytest.mark.parametrize("alias", ["date", "timestamp"])
+def test_gold_timestamp_aliases_are_supported(alias):
+    rows, now = bars()
+
+    for row in rows:
+        value = row.pop("datetime")
+        if alias == "date":
+            row[alias] = value
+        else:
+            row[alias] = int(
+                dt.datetime.fromisoformat(
+                    value.replace("Z", "+00:00")
+                ).timestamp()
+            )
+
+    result = normalize_candles(rows, "5min", now=now)
+    assert all(row["datetime"].endswith("Z") for row in result)
+
+
+def test_gold_millisecond_epoch_is_supported():
+    rows, now = bars()
+
+    for row in rows:
+        stamp = dt.datetime.fromisoformat(
+            row.pop("datetime").replace("Z", "+00:00")
+        ).timestamp()
+        row["timestamp"] = int(stamp * 1000)
+
+    assert len(normalize_candles(rows, "5min", now=now)) == len(rows)
+
+
+def test_gold_forming_bar_is_excluded():
+    rows, now = bars()
+    rows.append({
+        "datetime": dt.datetime.fromtimestamp(
+            now - 60, UTC
+        ).isoformat(),
+        "open": "1",
+        "high": "2",
+        "low": "1",
+        "close": "2",
+        "volume": "1",
+        "volume_source": "exchange_real",
+    })
+
+    result = normalize_candles(rows, "5min", now=now)
+
+    assert all(
+        dt.datetime.fromisoformat(
+            row["datetime"].replace("Z", "+00:00")
+        ).timestamp() + 300 <= now
+        for row in result
+    )
+
+
+def test_gold_unexpected_internal_gap_is_rejected():
+    rows, now = bars()
+    old_stamp = dt.datetime.fromtimestamp(
+        now - 7000, UTC
+    ).isoformat()
+    rows[4]["datetime"] = old_stamp
+
+    with pytest.raises(CandleNormalizationError, match="gap"):
+        normalize_candles(rows, "5min", now=now)
+
+
+@pytest.mark.parametrize("bad", [None, "NaN", "inf", "bad"])
+def test_gold_invalid_ohlc_values_are_rejected(bad):
+    rows, now = bars()
+    rows[2]["close"] = bad
+
+    with pytest.raises(CandleNormalizationError):
+        normalize_candles(rows, "5min", now=now)
+
+
+def test_gold_missing_zero_and_synthetic_volume_are_not_counted():
+    rows, now = bars()
+    rows[0]["volume"] = "0"
+    rows[1].pop("volume")
+    rows[2]["volume_source"] = "synthetic"
+
+    result = normalize_candles(rows, "5min", now=now)
+
+    assert result[0]["volume_source"] == "missing"
+    assert result[0]["volume"] == 0
+    assert result[1]["volume_source"] == "missing"
+    assert result[2]["volume"] == 0
+
+
+def test_gold_duplicate_timestamps_are_rejected():
+    rows, now = bars()
+    rows[1]["datetime"] = rows[0]["datetime"]
+
+    with pytest.raises(CandleNormalizationError, match="duplicate"):
+        normalize_candles(rows, "5min", now=now)
+
+
+def test_gold_unsupported_timeframe_is_rejected():
+    rows, now = bars()
+
+    with pytest.raises(CandleNormalizationError, match="unsupported"):
+        normalize_candles(rows, "unsupported", now=now)
+
+
+def test_gold_payload_with_too_few_candles_is_rejected():
+    rows, now = bars(count=1)
+
+    with pytest.raises(CandleNormalizationError):
+        normalize_candles(rows, "5min", now=now)
