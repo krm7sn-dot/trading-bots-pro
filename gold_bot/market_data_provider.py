@@ -7,7 +7,9 @@ import urllib.request
 from typing import Mapping
 
 from gold_bot.config import current_engine_environment
-from gold_bot.ctrader_provider import fetch_ctrader_trendbars
+from gold_bot.ctrader_provider import (
+    CTraderConfigurationError, CTraderTransportError, fetch_ctrader_trendbars,
+)
 from gold_bot.market_data import normalize_candles, CandleNormalizationError
 from gold_bot.provider import request_json
 from gold_bot.risk_engine import check_candle_freshness
@@ -15,6 +17,15 @@ from gold_bot.risk_engine import check_candle_freshness
 
 class CandleProviderRejected(ValueError):
     """Provider candles failed normalization, quality, or freshness checks."""
+
+
+def _safe_reason(error: Exception) -> str:
+    """Expose only locally-authored safe reasons; never stringify transports."""
+    if isinstance(error, (CandleProviderRejected, CTraderConfigurationError, CTraderTransportError)):
+        return str(error)[:180]
+    if isinstance(error, ValueError) and str(error).startswith("Twelve Data"):
+        return str(error)[:180]
+    return type(error).__name__
 
 
 def _normalize_and_check(raw: list[dict], timeframe: str, *, now: float | None = None) -> list[dict]:
@@ -93,7 +104,7 @@ def fetch_preferred_gold_candles(
         # or credentials. The error class plus fixed stage is sufficient.
         logging.warning(
             "Gold cTrader Primary rejected (%s); attempting Twelve Data Fallback.",
-            type(primary_error).__name__,
+            _safe_reason(primary_error),
         )
 
     try:
@@ -109,6 +120,6 @@ def fetch_preferred_gold_candles(
     except Exception as fallback_error:
         logging.error(
             "Gold candle providers unavailable: cTrader Primary and Twelve Data Fallback failed (%s).",
-            type(fallback_error).__name__,
+            _safe_reason(fallback_error),
         )
         return []
