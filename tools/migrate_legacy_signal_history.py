@@ -189,10 +189,17 @@ def build_plan(source: Path, gold_target: Path, forex_target: Path) -> dict:
         plan["unassigned_signals"] = [
             {"bot": row[0], "count": row[1]} for row in unknown
         ]
+        known_bot_params = tuple(BOT_OWNERS["gold"] + BOT_OWNERS["forex"])
         plan["unassigned_event_count"] = conn.execute(
             "SELECT COUNT(*) FROM signal_events WHERE signal_id NOT IN "
-            "(SELECT id FROM signals WHERE bot IN (?, ?, ?) )",
-            tuple(BOT_OWNERS["gold"] + BOT_OWNERS["forex"]),
+            "(SELECT id FROM signals WHERE bot IN (?, ?, ?))",
+            known_bot_params,
+        ).fetchone()[0]
+        plan["unassigned_claim_count"] = conn.execute(
+            "SELECT COUNT(*) FROM signal_evaluation_claims "
+            "WHERE signal_id NOT IN "
+            "(SELECT id FROM signals WHERE bot IN (?, ?, ?))",
+            known_bot_params,
         ).fetchone()[0]
         plan["source_counts"] = {
             "signals": conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0],
@@ -207,8 +214,15 @@ def build_plan(source: Path, gold_target: Path, forex_target: Path) -> dict:
 
 def migrate(source: Path, gold_target: Path, forex_target: Path, apply: bool = False) -> dict:
     plan = build_plan(source, gold_target, forex_target)
-    if plan["unassigned_signals"] or plan["unassigned_event_count"]:
-        raise ValueError("Unassigned legacy records exist; refusing migration.")
+    if (
+        plan["unassigned_signals"]
+        or plan["unassigned_event_count"]
+        or plan["unassigned_claim_count"]
+    ):
+        raise ValueError(
+            "Unassigned legacy signals, events, or evaluation claims exist; "
+            "refusing migration."
+        )
     if not apply:
         return {"mode": "DRY_RUN", "plan": plan}
 
