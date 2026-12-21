@@ -3,9 +3,7 @@ import logging
 from gold_bot.config import current_engine_environment, engine_env_get, parse_bool
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from gold_bot.safety import SafetyGate
-from gold_bot.provider import request_json
 from gold_bot.market_data_provider import fetch_preferred_gold_candles
-from gold_bot.market_data import normalize_candles, CandleNormalizationError
 from gold_bot.lifecycle import cancel_and_wait
 from gold_bot.persistence import SignalPersistenceError
 from gold_bot.atomic_json import atomic_write_json
@@ -26,8 +24,6 @@ import time
 import random
 import tempfile
 import asyncio
-import urllib.parse
-import urllib.request
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from gold_bot.pro_analyzer import MegaMarketAnalyzer
