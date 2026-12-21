@@ -230,6 +230,7 @@ def test_lifecycle_starts_and_stops_both_engines_without_polling():
 
 def test_application_registers_one_router_and_engine_commands(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "0")
+    monkeypatch.setenv("ADMIN_COMMANDS_ONLY", "0")
     monkeypatch.setenv("ADMIN_ID", "1")
     engines = _engines()
     app = build_application(
