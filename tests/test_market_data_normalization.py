@@ -51,7 +51,7 @@ def test_forming_bar_excluded():
 
 def test_internal_gap_rejected():
     rows,now=bars()
-    t=dt.datetime.fromisoformat(rows[4]["datetime"].replace("Z","+00:00"))+dt.timedelta(minutes=30)
+    t=dt.datetime.fromtimestamp(now-7000,dt.timezone.utc)
     rows[4]["datetime"]=t.isoformat()
     with pytest.raises(CandleNormalizationError,match="gap"): normalize_candles(rows,"5min",now=now)
 
