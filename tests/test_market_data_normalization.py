@@ -80,3 +80,32 @@ def test_engines_wait_on_malformed_data():
     broken=[dict(r) for r in clean]; broken[2]["close"]=float("nan")
     assert GoldUltraEngine(broken,clean).evaluate_gold()["signal"]=="WAIT"
     assert ForexUltraEngine(broken,clean).evaluate_forex()["signal"]=="WAIT"
+
+@pytest.mark.parametrize("timeframe,seconds", [("5min",300),("15min",900),("1h",3600),("4h",14400),("1day",86400)])
+@pytest.mark.parametrize("risk_module", ["gold","forex"])
+def test_freshness_rejects_stale_closed_bar_for_all_supported_frames(timeframe,seconds,risk_module):
+    from gold_bot.risk_engine import check_candle_freshness as gold_freshness
+    from qawi_bot.risk_engine import check_candle_freshness as forex_freshness
+    now=dt.datetime(2026,12,21,12,0,tzinfo=UTC).timestamp()
+    old=now-(seconds*5)
+    candles=[{"datetime":dt.datetime.fromtimestamp(old+i*seconds,UTC).isoformat(),"open":"1","high":"2","low":"1","close":"2"} for i in range(3)]
+    checker=gold_freshness if risk_module=="gold" else forex_freshness
+    ok,reason=checker(candles,timeframe,now=now)
+    assert not ok and "Stale" in reason
+
+@pytest.mark.parametrize("risk_module", ["gold","forex"])
+def test_freshness_accepts_timestamp_alias_for_last_normalized_bar(risk_module):
+    from gold_bot.risk_engine import check_candle_freshness as gold_freshness
+    from qawi_bot.risk_engine import check_candle_freshness as forex_freshness
+    now=dt.datetime(2026,12,21,12,0,tzinfo=UTC).timestamp()
+    candles=[{"timestamp":now-900,"open":1,"high":2,"low":1,"close":2}]
+    checker=gold_freshness if risk_module=="gold" else forex_freshness
+    assert checker(candles,"5min",now=now)[0]
+
+def test_exchange_real_volume_remains_eligible_in_both_engines():
+    rows,now=bars(70)
+    normalized=normalize_candles(rows,"5min",now=now)
+    gold=GoldUltraEngine(normalized,normalized).analyze_volume_profile_full()
+    forex=ForexUltraEngine(normalized,normalized).analyze_volume_profile_full()
+    assert gold["poc"] is not None
+    assert forex["poc"] is not None
