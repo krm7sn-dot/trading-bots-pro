@@ -735,3 +735,78 @@ def test_standalone_engines_configure_safety_from_dotenv_snapshot(monkeypatch):
     assert gold.SafetyGate.dry_run_enabled() is True
     monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
     assert gold.SafetyGate.dry_run_enabled() is False
+
+
+def test_admin_commands_only_registers_only_allowed_unified_commands(monkeypatch):
+    from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
+
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    engines = _engines()
+    app = build_application(
+        token="123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        admin_id=77,
+        engines=engines,
+        environ={"UNIFIED_DRY_RUN": "1", "ADMIN_COMMANDS_ONLY": "1"},
+    )
+
+    handlers = app.handlers[0]
+    command_names = {
+        name
+        for handler in handlers
+        if isinstance(handler, CommandHandler)
+        for name in handler.commands
+    }
+    assert command_names == {"start", "health", "stats"}
+    assert sum(isinstance(handler, MessageHandler) for handler in handlers) == 1
+    assert not any(isinstance(handler, CallbackQueryHandler) for handler in handlers)
+    assert app.running is False
+    assert engines.gold.lifecycle == []
+    assert engines.forex.lifecycle == []
+
+
+def test_admin_commands_only_router_does_not_dispatch_callbacks_or_messages():
+    engines = _engines()
+    context = FakeContext()
+    context.user_data["active_engine"] = "gold"
+
+    query = FakeQuery("gold_5m")
+    asyncio.run(
+        route_callback(
+            _update(callback=query), context, engines, 77,
+            admin_commands_only=True,
+        )
+    )
+    assert query.answers == ["الأزرار والتحليل محظوران في وضع الإدارة فقط."]
+    assert context.user_data["active_engine"] == "gold"
+    assert engines.gold.calls == []
+    assert engines.forex.calls == []
+
+    message = FakeMessage(text="5m", photo=["should-not-be-routed"])
+    asyncio.run(
+        route_message(
+            _update(message=message), context, engines, 77,
+            admin_commands_only=True,
+        )
+    )
+    assert message.replies == []
+    assert engines.gold.calls == []
+    assert engines.forex.calls == []
+
+
+def test_admin_commands_only_start_clears_engine_and_shows_no_keyboard():
+    context = FakeContext()
+    context.user_data["active_engine"] = "forex"
+    message = FakeMessage()
+
+    asyncio.run(
+        unified_start(
+            _update(message=message), context, 77,
+            admin_commands_only=True,
+        )
+    )
+
+    assert "active_engine" not in context.user_data
+    assert len(message.replies) == 1
+    assert "وضع الإدارة فقط" in message.replies[0][0]
+    assert "reply_markup" not in message.replies[0][1]
+
