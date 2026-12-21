@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -56,7 +57,11 @@ def _fetch_candles(interval: str, api_key: str) -> list[dict]:
         headers={"User-Agent": "Zaqora-Gold-read-only-diagnostics/1.0"},
         method="GET",
     )
-    payload = request_json("twelve_data", request, timeout=10)
+    try:
+        payload = request_json("twelve_data", request, timeout=10)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise DiagnosticError(f"Twelve Data HTTP {exc.code} for {interval}.") from None
     if payload.get("status") == "error" or not isinstance(payload.get("values"), list):
         raise DiagnosticError(f"Twelve Data returned invalid {interval} data.")
     values = payload["values"]
@@ -71,7 +76,11 @@ def _fetch_calendar() -> list[dict]:
         headers={"User-Agent": "Zaqora-Gold-read-only-diagnostics/1.0"},
         method="GET",
     )
-    payload = request_json_data("economic_calendar", request, timeout=8)
+    try:
+        payload = request_json_data("economic_calendar", request, timeout=8)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise DiagnosticError(f"Economic calendar HTTP {exc.code}.") from None
     if not isinstance(payload, list):
         raise DiagnosticError("Economic calendar returned an invalid response.")
     return payload

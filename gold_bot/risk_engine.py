@@ -27,11 +27,22 @@ def _engine_setting(name: str, default: str = "") -> str:
     return engine_env_get(name, default, _ENGINE_ENV)
 
 
+def _risk_costs_json() -> str:
+    """Prefer Gold-scoped costs while retaining the legacy Gold env key."""
+    specific = _ENGINE_ENV.get("GOLD_RISK_COSTS_JSON")
+    if specific is not None and str(specific).strip():
+        return str(specific)
+    legacy = _ENGINE_ENV.get("RISK_COSTS_JSON")
+    if legacy is not None and str(legacy).strip():
+        return str(legacy)
+    return "{}"
+
+
 def validate_risk_config(required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
     """Validate risk limits and broker costs before enabling directional signals."""
     try:
         limit = float(_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
-        raw = _engine_setting("RISK_COSTS_JSON", "{}") or "{}"
+        raw = _risk_costs_json()
         costs = json.loads(raw)
         if not math.isfinite(limit) or limit <= 0 or not isinstance(costs, dict):
             raise ValueError("invalid risk limit or costs object")
@@ -220,7 +231,7 @@ def evaluate_daily_risk(
 ) -> dict:
     """Read today's evaluated events and fail closed if the ledger is unavailable."""
     limit = 2.0
-    raw_costs = costs_json if costs_json is not None else (_engine_setting("RISK_COSTS_JSON", "{}") or "{}")
+    raw_costs = costs_json if costs_json is not None else _risk_costs_json()
     try:
         limit = float(
             max_drawdown_pct

@@ -1,7 +1,9 @@
 import ast
+import io
 import importlib.util
 import json
 from pathlib import Path
+import urllib.error
 import urllib.request
 
 import pytest
@@ -131,3 +133,66 @@ def test_diagnostic_report_never_claims_approved_direction(monkeypatch):
     assert result["technical_candidate"] == "CALL"
     assert result["final_decision"] == "WAIT"
     assert result["daily_risk_history"].startswith("NOT_READ")
+
+
+
+def test_diagnostic_reports_sanitized_twelve_data_http_status(monkeypatch):
+    module = load_tool()
+    monkeypatch.setattr(
+        module, "request_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            urllib.error.HTTPError(
+                "https://api.twelvedata.com/time_series?apikey=SECRET",
+                401, "unauthorized", {}, io.BytesIO(b"SECRET"),
+            )
+        ),
+    )
+    with pytest.raises(module.DiagnosticError, match="Twelve Data HTTP 401"):
+        module._fetch_candles("5min", "SECRET")
+
+
+def test_diagnostic_reports_sanitized_calendar_http_status(monkeypatch):
+    module = load_tool()
+    monkeypatch.setattr(
+        module, "request_json_data",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            urllib.error.HTTPError(
+                "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+                503, "unavailable", {}, io.BytesIO(b"provider detail"),
+            )
+        ),
+    )
+    with pytest.raises(module.DiagnosticError, match="Economic calendar HTTP 503"):
+        module._fetch_calendar()
+
+
+def test_gold_risk_costs_supports_legacy_key_in_unified_mode(monkeypatch):
+    import json
+    from gold_bot import risk_engine
+
+    costs = json.dumps({
+        "XAU/USD": {"spread_price": 0.25, "commission_bps_round_turn": 0.0}
+    })
+    monkeypatch.setattr(
+        risk_engine, "_ENGINE_ENV",
+        {"ZAQORA_UNIFIED_MODE": "1", "RISK_COSTS_JSON": costs},
+    )
+    assert risk_engine.validate_risk_config(("XAU/USD",)) == (
+        True, "risk configuration valid"
+    )
+
+
+def test_gold_scoped_risk_costs_take_precedence_over_legacy_key(monkeypatch):
+    from gold_bot import risk_engine
+
+    valid = '{"XAU/USD":{"spread_price":0.25,"commission_bps_round_turn":0}}'
+    invalid = '{"XAU/USD":{"spread_price":-1,"commission_bps_round_turn":0}}'
+    monkeypatch.setattr(
+        risk_engine, "_ENGINE_ENV",
+        {
+            "ZAQORA_UNIFIED_MODE": "1",
+            "GOLD_RISK_COSTS_JSON": invalid,
+            "RISK_COSTS_JSON": valid,
+        },
+    )
+    assert risk_engine.validate_risk_config(("XAU/USD",))[0] is False
