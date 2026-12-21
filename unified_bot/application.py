@@ -58,12 +58,22 @@ def _home_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-async def unified_start(update: Update, context: ContextTypes.DEFAULT_TYPE, admin_id: int) -> None:
+async def unified_start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    admin_id: int,
+    admin_commands_only: bool = False,
+) -> None:
     if not _is_admin(update, admin_id):
         if update.message:
             await update.message.reply_text("⛔ هذا البوت خاص.")
         return
     context.user_data.pop("active_engine", None)
+    if admin_commands_only:
+        await update.message.reply_text(
+            "وضع الإدارة فقط مفعّل. الأوامر المتاحة: /start /health /stats"
+        )
+        return
     await update.message.reply_text(
         "مرحباً بك في Zaqora Trading. اختر محرك التحليل:",
         reply_markup=_home_keyboard(),
@@ -75,9 +85,13 @@ async def route_callback(
     context: ContextTypes.DEFAULT_TYPE,
     engines: Any,
     admin_id: int,
+    admin_commands_only: bool = False,
 ) -> None:
     query = update.callback_query
     if query is None:
+        return
+    if admin_commands_only:
+        await query.answer("الأزرار والتحليل محظوران في وضع الإدارة فقط.")
         return
     if not _is_admin(update, admin_id):
         await query.answer("غير مصرح.")
@@ -120,8 +134,9 @@ async def route_message(
     context: ContextTypes.DEFAULT_TYPE,
     engines: Any,
     admin_id: int,
+    admin_commands_only: bool = False,
 ) -> None:
-    if not _is_admin(update, admin_id) or update.message is None:
+    if admin_commands_only or not _is_admin(update, admin_id) or update.message is None:
         return
 
     active = context.user_data.get("active_engine")
@@ -235,6 +250,11 @@ def build_application(
     admin_id = int(admin_id)
     root_environment["ADMIN_ID"] = str(admin_id)
     dry_run = SafetyGate.dry_run_enabled(root_environment)
+    admin_commands_only = parse_bool(
+        root_environment.get("ADMIN_COMMANDS_ONLY"),
+        name="ADMIN_COMMANDS_ONLY",
+        default=False,
+    )
 
     if engines is None:
         if not root_environment.get("TD_API_KEY", "").strip():
@@ -257,7 +277,10 @@ def build_application(
             await _stop_engines(app, engines)
 
     async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await unified_start(update, context, int(admin_id))
+        await unified_start(
+            update, context, int(admin_id),
+            admin_commands_only=admin_commands_only,
+        )
 
     async def gold_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not _is_admin(update, int(admin_id)):
@@ -284,10 +307,28 @@ def build_application(
         await _route_stats(update, context, engines, int(admin_id), "forex")
 
     async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await route_callback(update, context, engines, int(admin_id))
+        await route_callback(
+            update, context, engines, int(admin_id),
+            admin_commands_only=admin_commands_only,
+        )
 
     async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await route_message(update, context, engines, int(admin_id))
+        await route_message(
+            update, context, engines, int(admin_id),
+            admin_commands_only=admin_commands_only,
+        )
+
+    async def admin_only_reject_command(
+        update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message is None:
+            return
+        if not _is_admin(update, int(admin_id)):
+            await update.message.reply_text("⛔ غير مصرح.")
+            return
+        await update.message.reply_text(
+            "وضع الإدارة فقط مفعّل. الأوامر المتاحة: /start /health /stats"
+        )
 
     app = (
         Application.builder()
@@ -300,14 +341,18 @@ def build_application(
         .build()
     )
     app.add_handler(CommandHandler("start", start_handler))
-    app.add_handler(CommandHandler("gold", gold_handler))
-    app.add_handler(CommandHandler("forex", forex_handler))
     app.add_handler(CommandHandler("stats", stats_handler))
     app.add_handler(CommandHandler("health", health_status_handler))
-    app.add_handler(CommandHandler("goldstats", gold_stats_handler))
-    app.add_handler(CommandHandler("forexstats", forex_stats_handler))
-    app.add_handler(CallbackQueryHandler(callback_handler))
-    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_handler))
+    if admin_commands_only:
+        # Reject every other command without exposing engine commands or routers.
+        app.add_handler(MessageHandler(filters.COMMAND, admin_only_reject_command))
+    else:
+        app.add_handler(CommandHandler("gold", gold_handler))
+        app.add_handler(CommandHandler("forex", forex_handler))
+        app.add_handler(CommandHandler("goldstats", gold_stats_handler))
+        app.add_handler(CommandHandler("forexstats", forex_stats_handler))
+        app.add_handler(CallbackQueryHandler(callback_handler))
+        app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_handler))
     return app
 
 
@@ -321,8 +366,18 @@ def main() -> None:
     if parse_bool(environment.get("UNIFIED_DRY_RUN"), name="UNIFIED_DRY_RUN"):
         print("UNIFIED_DRY_RUN enabled: application configuration validated; polling and external services were not started.")
         return
+    admin_commands_only = parse_bool(
+        environment.get("ADMIN_COMMANDS_ONLY"),
+        name="ADMIN_COMMANDS_ONLY",
+        default=False,
+    )
+    if admin_commands_only:
+        SafetyGate.require_admin_polling(
+            admin_commands_only=True, environ=environment
+        )
+    else:
+        SafetyGate.require_polling(environ=environment)
     print("Zaqora Trading unified Telegram application is ready.")
-    SafetyGate.require_polling()
     app.run_polling(drop_pending_updates=False)
 
 
