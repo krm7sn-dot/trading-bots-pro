@@ -40,6 +40,8 @@ def test_provider_scope_allows_only_get_for_two_data_providers(monkeypatch):
     get_calendar = urllib.request.Request("https://example.invalid/calendar", method="GET")
     post_td = urllib.request.Request("https://example.invalid/data", data=b"x", method="POST")
     get_gemini = urllib.request.Request("https://example.invalid/gemini", method="GET")
+    wrong_host = urllib.request.Request("https://evil.example/time_series", method="GET")
+    wrong_path = urllib.request.Request("https://api.twelvedata.com/other", method="GET")
 
     monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
     with pytest.raises(SafetyGateBlocked):
@@ -52,6 +54,8 @@ def test_provider_scope_allows_only_get_for_two_data_providers(monkeypatch):
         assert provider._diagnostic_get_allowed("economic_calendar", get_calendar)
         assert not provider._diagnostic_get_allowed("twelve_data", post_td)
         assert not provider._diagnostic_get_allowed("gemini", get_gemini)
+        assert not provider._diagnostic_get_allowed("twelve_data", wrong_host)
+        assert not provider._diagnostic_get_allowed("twelve_data", wrong_path)
         with pytest.raises(SafetyGateBlocked):
             provider.request_json("twelve_data", post_td, timeout=1)
         with pytest.raises(SafetyGateBlocked):
