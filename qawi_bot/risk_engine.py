@@ -65,14 +65,19 @@ TF_SECONDS = {
 
 
 def _candle_start_ts(candle: dict) -> float | None:
-    raw = candle.get("datetime") or candle.get("date")
-    if not raw:
+    raw = candle.get("datetime") or candle.get("date") or candle.get("timestamp")
+    if raw in (None, ""):
         return None
     try:
+        if isinstance(raw, (int, float)):
+            stamp = float(raw)
+            if abs(stamp) >= 100_000_000_000:
+                stamp /= 1000.0
+            return stamp
         value = dt.datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         if value.tzinfo is None:
             value = value.replace(tzinfo=BAGHDAD)
-        return value.timestamp()
+        return value.astimezone(dt.timezone.utc).timestamp()
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -83,13 +88,13 @@ def check_candle_freshness(
     now: float | None = None,
     max_age_seconds: float | None = None,
 ) -> tuple[bool, str]:
-    """Validate the last CLOSED candle (the penultimate provider bar)."""
+    """Validate the last CLOSED candle in a normalized, forming-bar-free series."""
     interval = TF_SECONDS.get(str(timeframe))
     if interval is None:
         return False, "Unsupported timeframe for freshness validation."
-    if not isinstance(candles, list) or len(candles) < 2:
+    if not isinstance(candles, list) or not candles:
         return False, "Not enough candles to verify the last closed bar."
-    candle_ts = _candle_start_ts(candles[-2])
+    candle_ts = _candle_start_ts(candles[-1])
     if candle_ts is None:
         return False, "Last closed candle has no valid timestamp."
     current = float(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp())
