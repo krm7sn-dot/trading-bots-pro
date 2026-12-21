@@ -182,7 +182,7 @@ def build_plan(source: Path, gold_target: Path, forex_target: Path) -> dict:
             }
         all_known_bots = set(BOT_OWNERS["gold"] + BOT_OWNERS["forex"])
         unknown = conn.execute(
-            "SELECT bot, COUNT(*) FROM signals WHERE bot NOT IN (?, ?, ?) "
+            "SELECT bot, COUNT(*) FROM signals WHERE bot IS NULL OR bot NOT IN (?, ?, ?) "
             "GROUP BY bot ORDER BY bot",
             tuple(BOT_OWNERS["gold"] + BOT_OWNERS["forex"]),
         ).fetchall()
@@ -191,7 +191,7 @@ def build_plan(source: Path, gold_target: Path, forex_target: Path) -> dict:
         ]
         plan["unassigned_event_count"] = conn.execute(
             "SELECT COUNT(*) FROM signal_events WHERE signal_id NOT IN "
-            "(SELECT id FROM signals WHERE bot IN (?, ?, ?))",
+            "(SELECT id FROM signals WHERE bot IN (?, ?, ?) )",
             tuple(BOT_OWNERS["gold"] + BOT_OWNERS["forex"]),
         ).fetchone()[0]
         plan["source_counts"] = {
@@ -228,41 +228,47 @@ def migrate(source: Path, gold_target: Path, forex_target: Path, apply: bool = F
         finally:
             backup_conn.close()
 
-        for engine, target_key in (("gold", "gold"), ("forex", "forex")):
-            target = Path(plan["targets"][target_key]["path"])
-            bots = BOT_OWNERS[engine]
-            signals = _selected_rows(source_conn, bots)
-            ids = [int(row[0]) for row in signals]
-            events = _event_rows(source_conn, ids)
-            claims = _claim_rows(source_conn, ids)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            try:
+        created_targets: list[Path] = []
+        try:
+            for engine, target_key in (("gold", "gold"), ("forex", "forex")):
+                target = Path(plan["targets"][target_key]["path"])
+                bots = BOT_OWNERS[engine]
+                signals = _selected_rows(source_conn, bots)
+                ids = [int(row[0]) for row in signals]
+                events = _event_rows(source_conn, ids)
+                claims = _claim_rows(source_conn, ids)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target_conn = sqlite3.connect(target)
-                with target_conn:
-                    _create_target_schema(target_conn)
-                    _insert_rows(target_conn, "signals", SIGNAL_COLUMNS, signals)
-                    _insert_rows(target_conn, "signal_events", EVENT_COLUMNS, events)
-                    _insert_rows(target_conn, "signal_evaluation_claims", CLAIM_COLUMNS, claims)
-                check = target_conn.execute("PRAGMA quick_check").fetchone()[0]
-                counts = {
-                    "signals": target_conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0],
-                    "events": target_conn.execute("SELECT COUNT(*) FROM signal_events").fetchone()[0],
-                    "claims": target_conn.execute("SELECT COUNT(*) FROM signal_evaluation_claims").fetchone()[0],
-                }
-                target_conn.close()
-                expected = {
-                    "signals": len(signals), "events": len(events), "claims": len(claims)
-                }
-                if check != "ok" or counts != expected:
-                    raise RuntimeError(
-                        f"{engine} target verification failed: integrity={check}, "
-                        f"counts={counts}, expected={expected}"
-                    )
-            except Exception:
-                # Never silently leave a partial destination that could be mistaken for a valid migration.
-                if target.exists():
-                    target.unlink()
-                raise
+                created_targets.append(target)
+                try:
+                    with target_conn:
+                        _create_target_schema(target_conn)
+                        _insert_rows(target_conn, "signals", SIGNAL_COLUMNS, signals)
+                        _insert_rows(target_conn, "signal_events", EVENT_COLUMNS, events)
+                        _insert_rows(target_conn, "signal_evaluation_claims", CLAIM_COLUMNS, claims)
+                    check = target_conn.execute("PRAGMA quick_check").fetchone()[0]
+                    counts = {
+                        "signals": target_conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0],
+                        "events": target_conn.execute("SELECT COUNT(*) FROM signal_events").fetchone()[0],
+                        "claims": target_conn.execute("SELECT COUNT(*) FROM signal_evaluation_claims").fetchone()[0],
+                    }
+                    expected = {
+                        "signals": len(signals), "events": len(events), "claims": len(claims)
+                    }
+                    if check != "ok" or counts != expected:
+                        raise RuntimeError(
+                            f"{engine} target verification failed: integrity={check}, "
+                            f"counts={counts}, expected={expected}"
+                        )
+                finally:
+                    target_conn.close()
+        except Exception:
+            # Both destinations were confirmed absent before apply; remove only
+            # files created by this invocation if either side fails.
+            for created in created_targets:
+                if created.exists():
+                    created.unlink()
+            raise
     finally:
         source_conn.close()
 
