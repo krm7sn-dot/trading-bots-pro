@@ -1,4 +1,7 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+import json
+import urllib.request
 
 import pytest
 
@@ -9,6 +12,7 @@ from gold_bot.ctrader_provider import (
     fetch_ctrader_trendbars,
     map_gold_timeframe,
 )
+from gold_bot.provider import CircuitOpenError, ProviderCoordinator
 from gold_bot.market_data_provider import (
     fetch_preferred_gold_candles,
     volume_profile_enabled,
@@ -194,5 +198,65 @@ def test_admin_commands_only_does_not_call_any_provider():
         ctrader_fetcher=lambda *args, **kwargs: calls.append("ctrader"),
         fallback_fetcher=lambda *args, **kwargs: calls.append("twelve_data"),
     )
+    assert candles == []
+    assert calls == []
+
+
+def test_ctrader_worker_serializes_only_required_credentials_and_no_refresh_token(monkeypatch):
+    from gold_bot import ctrader_provider
+
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["payload"] = json.loads(kwargs["input"])
+        captured["timeout"] = kwargs["timeout"]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({"ok": True, "bars": [{"datetime": "2026-12-21T00:00:00Z"}]}),
+        )
+
+    monkeypatch.setattr(ctrader_provider.subprocess, "run", fake_run)
+    bars = ctrader_provider._run_worker(
+        CTraderRuntimeConfig.from_env(_env()),
+        "M5",
+        70,
+    )
+
+    assert bars[0]["datetime"] == "2026-12-21T00:00:00Z"
+    assert captured["payload"]["config"] == {
+        "client_id": "client-id",
+        "client_secret": "client-secret",
+        "access_token": "access-token",
+        "account_id": 123456,
+    }
+    assert "refresh_token" not in captured["payload"]["config"]
+    assert captured["timeout"] == 35.0
+    assert captured["command"][-2:] == ["gold_bot.ctrader_provider", "--worker"]
+
+
+def test_ctrader_provider_coordinator_opens_circuit_for_transport_failures():
+    coordinator = ProviderCoordinator(
+        min_interval=0, failure_threshold=1, cooldown=10, dedupe_ttl=0,
+    )
+    with pytest.raises(OSError):
+        coordinator.run("ctrader", lambda: (_ for _ in ()).throw(OSError("offline")))
+    with pytest.raises(CircuitOpenError):
+        coordinator.run("ctrader", lambda: {"unexpected": True})
+
+
+def test_unified_dry_run_blocks_both_primary_and_fallback_without_network(monkeypatch):
+    calls = []
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda *args, **kwargs: (calls.append(True) or None),
+    )
+
+    candles = fetch_preferred_gold_candles(
+        "5min", 70,
+        environ=_env(UNIFIED_DRY_RUN="1"),
+    )
+
     assert candles == []
     assert calls == []
