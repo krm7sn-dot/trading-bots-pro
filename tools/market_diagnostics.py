@@ -16,6 +16,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from gold_bot.safety import SafetyGate
+
 ROOT = Path(__file__).resolve().parents[1]
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_URL = "https://news.google.com/rss/search?"
@@ -195,8 +197,18 @@ def _load_market_intelligence():
 
 def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=None) -> dict:
     now = dt.datetime.now(dt.timezone.utc).timestamp()
-    lower = fetch_candles(symbol, timeframe, api_key, opener=opener)
-    higher = fetch_candles(symbol, "4h", api_key, opener=opener)
+    # Reuse the exact Gold runtime route: cTrader Primary, Twelve Data
+    # Fallback. The caller must pass the explicit read-only SafetyGate first.
+    from gold_bot.market_data_provider import fetch_preferred_gold_candles
+
+    lower = fetch_preferred_gold_candles(timeframe, 80, environ=os.environ)
+    higher = fetch_preferred_gold_candles("4h", 80, environ=os.environ)
+    if not lower or not higher:
+        raise DiagnosticError(
+            "cTrader Primary and Twelve Data Fallback could not provide fresh candles."
+        )
+    lower_provider = lower[-1].get("data_provider", "unknown")
+    higher_provider = higher[-1].get("data_provider", "unknown")
     try:
         calendar = fetch_calendar(opener=opener)
         calendar_status = "ok"
@@ -219,6 +231,10 @@ def run_live_diagnostic(symbol: str, timeframe: str, api_key: str, *, opener=Non
         "mode": "live_read_only",
         "symbol": symbol,
         "timeframe": timeframe,
+        "market_data_route": "cTrader Primary -> Twelve Data Fallback",
+        "ltf_provider": lower_provider,
+        "htf_provider": higher_provider,
+        "volume_profile": "disabled (cTrader tick volume and Twelve Data are not exchange-traded volume)",
         "status": "ok" if calendar_status == "ok" else "degraded",
         "calendar_status": calendar_status,
         "ltf_closed_bars": snapshot["data_quality"]["ltf_closed_bars"],
@@ -238,7 +254,7 @@ def main(argv=None) -> int:
     parser.add_argument("--confirm-read-only", action="store_true", help="required together with --live")
     parser.add_argument("--env-file", help="optional local KEY=VALUE file; never printed")
     parser.add_argument("--symbol", default="XAU/USD")
-    parser.add_argument("--timeframe", default="5min", choices=("1min", "5min", "15min", "30min", "1h", "4h"))
+    parser.add_argument("--timeframe", default="5min", choices=("1min", "5min", "15min", "30min", "1h", "4h", "1day", "1week", "1month"))
     args = parser.parse_args(argv)
     try:
         if args.env_file:
@@ -248,7 +264,13 @@ def main(argv=None) -> int:
             print(json.dumps({
                 "mode": "offline_preflight",
                 "status": "ok",
+                "ctrader_configured": all(os.environ.get(key) for key in (
+                    "CTRADER_CLIENT_ID", "CTRADER_CLIENT_SECRET",
+                    "CTRADER_ACCESS_TOKEN", "CTRADER_ACCOUNT_ID",
+                )) and os.environ.get("CTRADER_ENV", "demo").lower() == "demo",
                 "twelve_data_key_configured": bool(api_key),
+                "market_data_route": "cTrader Primary -> Twelve Data Fallback",
+                "volume_profile": "disabled for cTrader tick volume and Twelve Data",
                 "live_requests": "not performed",
                 "telegram": "not imported or contacted",
                 "trading": "not imported or executed",
@@ -259,7 +281,13 @@ def main(argv=None) -> int:
         if not args.confirm_read_only:
             raise DiagnosticError("--live requires the additional --confirm-read-only confirmation.")
         if not api_key:
-            raise DiagnosticError("Twelve Data key is not configured; no key value is displayed.")
+            raise DiagnosticError("Twelve Data fallback key is not configured; no key value is displayed.")
+        try:
+            SafetyGate.require_market_data(environ=os.environ)
+        except Exception as exc:
+            raise DiagnosticError(
+                f"Live diagnostics blocked by SafetyGate ({type(exc).__name__})."
+            ) from None
         result = run_live_diagnostic(args.symbol, args.timeframe, api_key)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["status"] == "ok" else 2
