@@ -147,7 +147,12 @@ def test_calendar_rate_limit_degrades_diagnostics_and_keeps_event_risk_unknown(m
         for hour in range(10, 14)
     ]
 
-    monkeypatch.setattr(module, "fetch_candles", lambda *args, **kwargs: candles)
+    monkeypatch.setattr(
+        module, "fetch_preferred_gold_candles",
+        lambda timeframe, count, **kwargs: [
+            {**candle, "data_provider": "twelve_data"} for candle in candles
+        ],
+    )
     monkeypatch.setattr(
         module, "fetch_calendar",
         lambda **kwargs: (_ for _ in ()).throw(
@@ -167,11 +172,13 @@ def test_calendar_rate_limit_degrades_diagnostics_and_keeps_event_risk_unknown(m
             }
 
     monkeypatch.setattr(module, "_load_market_intelligence", lambda: Validator)
-    result = module.run_live_diagnostic("EUR/USD", "5min", "test-key")
+    result = module.run_live_diagnostic("XAU/USD", "5min", "test-key")
 
     assert result["status"] == "degraded"
     assert result["calendar_status"] == "rate_limited"
     assert result["event_risk"] == "unknown"
     assert result["calendar_events"] == 0
+    assert result["market_data_route"] == "cTrader Primary -> Twelve Data Fallback"
+    assert result["ltf_provider"] == "twelve_data"
     assert result["trading"] == "not imported or executed"
     assert result["scanner"] == "not started"
