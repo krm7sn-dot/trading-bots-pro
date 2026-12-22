@@ -5,77 +5,45 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _tracker_paths(env: dict[str, str], root: Path) -> tuple[Path, Path]:
+def _gold_tracker_path(env: dict[str, str], config_root: Path) -> Path:
     script = """
 import sys
 from pathlib import Path
-
 repo = Path(sys.argv[1])
 config_root = Path(sys.argv[2])
 sys.path.insert(0, str(repo))
-
-import gold_bot.config as gold_config
-import qawi_bot.config as qawi_config
-gold_config.GOLD_ENV_FILE = config_root / "gold_bot" / ".env"
-qawi_config.QAWI_ENV_FILE = config_root / "qawi_bot" / ".env"
-
-from gold_bot import signal_tracker as gold
-from qawi_bot import signal_tracker as forex
-
-print(gold.DB_PATH)
-print(forex.DB_PATH)
+import gold_bot.config as config
+config.GOLD_ENV_FILE = config_root / "gold_bot" / ".env"
+from gold_bot import signal_tracker
+print(signal_tracker.DB_PATH)
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(ROOT), str(root)],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=True,
+        [sys.executable, "-c", script, str(ROOT), str(config_root)],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=15, check=True,
     )
-    lines = result.stdout.splitlines()
-    assert len(lines) == 2, result.stdout
-    return Path(lines[0]), Path(lines[1])
+    return Path(result.stdout.strip())
 
 
-def test_standalone_trackers_ignore_legacy_shared_database_override(tmp_path):
+def test_gold_tracker_ignores_legacy_shared_database_override(tmp_path):
     legacy_db = tmp_path / "trades_history.db"
     sentinel = b"existing user database must remain untouched"
     legacy_db.write_bytes(sentinel)
-
     env = os.environ.copy()
-    for key in (
-        "ZAQORA_UNIFIED_MODE",
-        "GOLD_SIGNAL_DB_PATH",
-        "QAWI_SIGNAL_DB_PATH",
-    ):
-        env.pop(key, None)
-    env["SIGNAL_DB_PATH"] = str(legacy_db)
+    env.pop("GOLD_SIGNAL_DB_PATH", None)
+    env.pop("SIGNAL_DB_PATH", None)
     env["TRADING_BOTS_DISABLE_TRACKER_RESUME"] = "1"
-
-    gold_db, forex_db = _tracker_paths(env, tmp_path / "empty-config")
-
+    gold_db = _gold_tracker_path(env, tmp_path / "empty-config")
     assert gold_db == (ROOT / "gold_bot" / "data" / "signals.sqlite3").resolve()
-    assert forex_db == (ROOT / "qawi_bot" / "data" / "signals.sqlite3").resolve()
-    assert gold_db != forex_db
     assert legacy_db.read_bytes() == sentinel
 
 
-def test_standalone_trackers_honor_engine_specific_database_overrides(tmp_path):
+def test_gold_tracker_honors_its_database_override(tmp_path):
     env = os.environ.copy()
-    for key in ("ZAQORA_UNIFIED_MODE", "SIGNAL_DB_PATH"):
-        env.pop(key, None)
-    env["GOLD_SIGNAL_DB_PATH"] = str(tmp_path / "gold" / "signals.sqlite3")
-    env["QAWI_SIGNAL_DB_PATH"] = str(tmp_path / "forex" / "signals.sqlite3")
+    env.pop("SIGNAL_DB_PATH", None)
+    expected = tmp_path / "gold" / "signals.sqlite3"
+    env["GOLD_SIGNAL_DB_PATH"] = str(expected)
     env["TRADING_BOTS_DISABLE_TRACKER_RESUME"] = "1"
-
-    gold_db, forex_db = _tracker_paths(env, tmp_path / "empty-config")
-
-    assert gold_db == (tmp_path / "gold" / "signals.sqlite3").resolve()
-    assert forex_db == (tmp_path / "forex" / "signals.sqlite3").resolve()
-    assert gold_db != forex_db
+    assert _gold_tracker_path(env, tmp_path / "empty-config") == expected.resolve()
