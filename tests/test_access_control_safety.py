@@ -10,14 +10,6 @@ PROTECTED_HANDLERS = {
         "on_button",
         "stats_cmd",
     ),
-    "qawi_bot/signal_bot.py": (
-        "start",
-        "save_sticker",
-        "on_button",
-        "scan_pairs_photo",
-        "receive_otc_closes",
-        "stats_cmd",
-    ),
 }
 
 
