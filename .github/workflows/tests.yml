@@ -25,4 +25,4 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: python -m pip check
       - run: python -m compileall -q gold_bot tools tests
-      - run: python -m pytest -q tests/test_gold_*.py tests/test_admin_commands_only.py
+      - run: python -m pytest -q
