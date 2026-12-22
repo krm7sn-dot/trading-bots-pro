@@ -43,7 +43,7 @@ def test_required_symbol_costs_are_mandatory_in_unified_mode(
 @pytest.mark.parametrize(
     ("directory", "prefix", "symbol"),
     ENGINES,
-    ids=("gold", "forex"),
+    ids=("gold",),
 )
 def test_valid_namespaced_costs_pass_risk_configuration(
     monkeypatch, directory, prefix, symbol
@@ -69,7 +69,7 @@ def test_valid_namespaced_costs_pass_risk_configuration(
 @pytest.mark.parametrize(
     ("directory", "prefix", "symbol"),
     ENGINES,
-    ids=("gold", "forex"),
+    ids=("gold",),
 )
 @pytest.mark.parametrize(
     "costs",
@@ -99,7 +99,7 @@ def test_invalid_symbol_costs_fail_closed(
 @pytest.mark.parametrize(
     ("directory", "prefix", "symbol"),
     ENGINES,
-    ids=("gold", "forex"),
+    ids=("gold",),
 )
 def test_nonfinite_or_nonpositive_drawdown_limit_fails_closed(
     monkeypatch, directory, prefix, symbol
