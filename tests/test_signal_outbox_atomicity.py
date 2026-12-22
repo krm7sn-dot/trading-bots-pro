@@ -51,7 +51,7 @@ def test_signal_and_delivery_intent_commit_atomically(tracker_path, tmp_path, mo
     assert deliveries[0][2] == "pending"
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_invalid_delivery_payload_rolls_back_signal(tracker_path, tmp_path, monkeypatch):
     database = tmp_path / tracker_path.parent.name / "signals.sqlite3"
     tracker = _load_tracker(tracker_path, database, monkeypatch)
