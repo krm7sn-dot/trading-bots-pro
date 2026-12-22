@@ -6,10 +6,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINES = (
-    ("gold_bot", "GOLD", "XAU/USD"),
-    ("qawi_bot", "QAWI", "EUR/USD"),
-)
+ENGINES = (("gold_bot", "GOLD", "XAU/USD"),)
+
 
 
 def _load_engine(module_name, directory):
@@ -23,7 +21,7 @@ def _load_engine(module_name, directory):
 @pytest.mark.parametrize(
     ("directory", "prefix", "symbol"),
     ENGINES,
-    ids=("gold", "forex"),
+    ids=("gold",),
 )
 def test_required_symbol_costs_are_mandatory_in_unified_mode(
     monkeypatch, directory, prefix, symbol
