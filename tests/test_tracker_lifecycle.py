@@ -34,7 +34,7 @@ def test_import_does_not_open_database_start_threads_or_call_network(tracker_pat
     assert callable(module.shutdown_tracker)
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempotent(tracker_path):
     module_name = f"lifecycle_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -208,7 +208,7 @@ def test_signal_event_ledger_is_append_only_and_captures_evaluation(
                 ts, bot, symbol, tf, direction, entry_price,
                 exit_price, result, reason, decision_ts
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (100, "test-bot", "EUR/USD", "1min", "CALL", 1.1,
+            (100, "test-bot", "XAU/USD", "5m", "CALL", 1.1,
              None, "PENDING", "unit test", 95),
         )
         signal_id = cursor.lastrowid
