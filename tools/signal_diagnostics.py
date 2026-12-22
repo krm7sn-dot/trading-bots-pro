@@ -9,8 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from unified_bot.config import current_engine_environment, engine_env_get, load_engine_config
-from unified_bot.provider import diagnostic_readonly_get_scope, request_json, request_json_data
+from gold_bot.config import current_engine_environment, engine_env_get, load_gold_environment
+from gold_bot.provider import diagnostic_readonly_get_scope, request_json, request_json_data
 from gold_bot.signal_core import analyze_gold_multi_candles
 from gold_bot.news_filter import check_gold_news_status, fetch_usd_calendar
 from gold_bot.risk_engine import validate_risk_config
@@ -98,7 +98,7 @@ def run_diagnostic() -> dict:
     technical = analyze_gold_multi_candles(candles)
     # Validate the local Gold dotenv snapshot, not shell-exported overrides.
     # Sourcing a dotenv file can alter JSON quoting in the inherited environment.
-    risk_env = load_engine_config("gold", {}).values
+    risk_env = load_gold_environment({})
     risk_valid, risk_reason = validate_risk_config(("XAU/USD",), environ=risk_env)
     candidate = technical.get("signal", "WAIT")
     # No signal-history database is opened/read here, so daily drawdown cannot
