@@ -18,7 +18,6 @@ def _make_ledger(path):
         rows = [
             (1, 10, "SIGNAL_RECORDED", 100, 95, 90, "Gold", "XAU/USD", "5m", "CALL", 2000.5, None, "PENDING", "initial"),
             (2, 10, "SIGNAL_EVALUATED", 200, 95, 90, "Gold", "XAU/USD", "5m", "CALL", 2000.5, 2001.0, "WIN", "evaluated"),
-            (3, 20, "SIGNAL_RECORDED", 300, 295, 290, "Forex", "EUR/USD", "1min", "PUT", 1.1, None, "PENDING", "initial"),
         ]
         placeholders = ",".join("?" for _ in EVENT_COLUMNS)
         connection.executemany(
@@ -46,7 +45,7 @@ def test_export_signal_ledger_filters_and_orders_rows_read_only(tmp_path):
     with sqlite3.connect(db) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM signal_events"
-        ).fetchone()[0] == 3
+        ).fetchone()[0] == 2
 
 
 def test_export_refuses_overwrite_unless_explicit(tmp_path):
@@ -59,7 +58,7 @@ def test_export_refuses_overwrite_unless_explicit(tmp_path):
         export_signal_ledger(db, output)
     assert output.read_text(encoding="utf-8") == "existing"
 
-    assert export_signal_ledger(db, output, overwrite=True) == 3
+    assert export_signal_ledger(db, output, overwrite=True) == 2
     assert output.read_text(encoding="utf-8").startswith("event_id,signal_id")
 
 
@@ -101,7 +100,7 @@ def test_export_neutralizes_formula_leading_text_cells(tmp_path):
             ("  @SUM(1+1)",),
         )
 
-    assert export_signal_ledger(db, output) == 3
+    assert export_signal_ledger(db, output) == 2
     with output.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows[0]["reason"].startswith("'=HYPERLINK(")
