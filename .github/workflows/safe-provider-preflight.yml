@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       symbol:
-        description: Twelve Data forex symbol
+        description: Twelve Data Gold symbol
         required: true
-        default: EUR/USD
+        default: XAU/USD
         type: string
       interval:
         description: Candle interval
@@ -22,14 +22,14 @@ permissions: {}
 
 jobs:
   provider-preflight:
-    name: Read-only Twelve Data and Telegram identity checks
+    name: Read-only Gold provider and Telegram identity checks
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions: {}
     env:
       UNIFIED_DRY_RUN: "1"
       TD_API_KEY: ${{ secrets.TD_API_KEY }}
-      TELEGRAM_BOT_TOKEN: ${{ secrets.ZAQORA_BOT_TOKEN }}
+      GOLD_BOT_TOKEN: ${{ secrets.ZAQORA_BOT_TOKEN }}
       PREFLIGHT_SYMBOL: ${{ inputs.symbol }}
       PREFLIGHT_INTERVAL: ${{ inputs.interval }}
     steps:
@@ -40,7 +40,7 @@ jobs:
           import sys
 
           missing = [
-              key for key in ("TD_API_KEY", "TELEGRAM_BOT_TOKEN")
+              key for key in ("TD_API_KEY", "GOLD_BOT_TOKEN")
               if not os.environ.get(key, "").strip()
           ]
           if os.environ.get("UNIFIED_DRY_RUN") != "1":
@@ -53,7 +53,7 @@ jobs:
           print("PASS: UNIFIED_DRY_RUN=1.")
           PY
 
-      - name: Read-only Twelve Data candle request
+      - name: Read-only XAU/USD candle request
         run: |
           python - <<'PY'
           import json
@@ -116,7 +116,7 @@ jobs:
           import sys
           import urllib.request
 
-          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          token = os.environ["GOLD_BOT_TOKEN"]
           url = "https://api.telegram.org/bot" + token + "/getMe"
           request = urllib.request.Request(
               url, headers={"User-Agent": "Zaqora-safe-preflight/1.0"}
