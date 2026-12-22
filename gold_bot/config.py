@@ -8,8 +8,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterator, Mapping
 
+from config_utils import add_env_file_defaults
+
 GOLD_DIR = Path(__file__).resolve().parent
 GOLD_ENV_FILE = GOLD_DIR / ".env"
+_FOREIGN_ENGINE_PREFIXES = ("QAWI_", "FOREX_", "FX_", "MARSHAL_")
 _ACTIVE_GOLD_ENV: ContextVar[Mapping[str, str] | None] = ContextVar(
     "gold_bot_active_environment", default=None
 )
@@ -18,7 +21,7 @@ _ACTIVE_GOLD_ENV: ContextVar[Mapping[str, str] | None] = ContextVar(
 @contextmanager
 def engine_environment_scope(environ: Mapping[str, str]) -> Iterator[Mapping[str, str]]:
     """Temporarily bind an explicit immutable Gold config snapshot."""
-    snapshot = MappingProxyType(dict(environ))
+    snapshot = MappingProxyType(_gold_owned_values(environ))
     token = _ACTIVE_GOLD_ENV.set(snapshot)
     try:
         yield snapshot
@@ -30,24 +33,10 @@ def load_gold_environment(
     environ: Mapping[str, str] | None = None,
     env_file: Path | None = None,
 ) -> Mapping[str, str]:
-    values = dict(os.environ if environ is None else environ)
+    values = _gold_owned_values(os.environ if environ is None else environ)
     path = GOLD_ENV_FILE if env_file is None else Path(env_file)
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key:
-            values.setdefault(key, value)
-
-    return MappingProxyType(values)
+    add_env_file_defaults(path, values)
+    return MappingProxyType(_gold_owned_values(values))
 
 
 def current_engine_environment(name: str | None = None) -> Mapping[str, str]:
@@ -57,12 +46,24 @@ def current_engine_environment(name: str | None = None) -> Mapping[str, str]:
     return scoped if scoped is not None else load_gold_environment()
 
 
+def _is_forex_setting(key: str) -> bool:
+    return str(key).upper().startswith(_FOREIGN_ENGINE_PREFIXES)
+
+
+def _gold_owned_values(environ: Mapping[str, str]) -> dict[str, str]:
+    """Copy an environment while excluding keys owned by Forex/Qawi."""
+    return {key: value for key, value in environ.items() if not _is_forex_setting(key)}
+
+
 def engine_env_get(
     key: str,
     default: str = "",
     environ: Mapping[str, str] | None = None,
 ) -> str:
-    env = environ if environ is not None else os.environ
+    """Resolve explicit mapping, active Gold snapshot, then standalone Gold env."""
+    if _is_forex_setting(key):
+        raise ValueError("Gold configuration cannot access Forex-scoped settings.")
+    env = environ if environ is not None else current_engine_environment("gold")
     return str(env.get(key, default))
 
 
