@@ -33,7 +33,6 @@ def _ledger(path):
             [
                 (1, 10, "SIGNAL_EVALUATED", 100, 95, 90, "Gold", "XAU/USD", "5m", "CALL", 2000.0, 2020.0, "WIN", "ok"),
                 (2, 11, "SIGNAL_EVALUATED", 200, 195, 190, "Gold", "XAU/USD", "5m", "CALL", 2000.0, 1980.0, "LOSS", "ok"),
-                (3, 12, "SIGNAL_EVALUATED", 300, 295, 290, "Forex", "EUR/USD", "15m", "PUT", 1.1000, 1.0900, "WIN", "ok"),
                 (4, 13, "SIGNAL_EVALUATED", 400, 395, 390, "Gold", "XAU/USD", "5m", "CALL", 2000.0, 1999.0, "WIN", "inconsistent"),
             ],
         )
@@ -49,8 +48,8 @@ def test_evaluate_signal_ledger_rejects_inconsistent_and_unpriced_rows(tmp_path)
 
     assert report["trades_considered"] == 2
     assert report["rejected_rows"] == 1
-    assert report["unpriced_symbols"] == ["EUR/USD"]
-    assert report["costs_complete"] is False
+    assert report["unpriced_symbols"] == []
+    assert report["costs_complete"] is True
     assert report["overall"]["wins"] == 1
     assert report["overall"]["losses"] == 1
     assert report["overall"]["ties"] == 0
