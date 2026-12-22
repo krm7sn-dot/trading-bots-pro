@@ -16,8 +16,6 @@
 gold_bot/images/
 gold_bot/stickers.json
 gold_bot/subscribers.json
-qawi_bot/stickers.json
-qawi_bot/otc_closes.json
 
 # Plaintext secrets and local environment files
 .secrets.vault
