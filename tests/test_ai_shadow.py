@@ -237,7 +237,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
         assert signal in ("CALL", "PUT")
 
     records = [json.loads(line) for line in audit.read_text().splitlines()]
-    assert len(records) == 2
+    assert len(records) == 1
     assert all(row["status"] == "completed" for row in records)
     assert [row["signal"] for row in records] == ["CALL"]
 
