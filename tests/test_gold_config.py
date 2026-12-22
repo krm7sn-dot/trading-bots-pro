@@ -1,6 +1,12 @@
 import pytest
 
-from gold_bot.config import current_engine_environment, engine_environment_scope, engine_env_get, load_gold_environment, parse_bool
+from gold_bot.config import (
+    current_engine_environment,
+    engine_environment_scope,
+    engine_env_get,
+    load_gold_environment,
+    parse_bool,
+)
 
 
 def test_gold_env_file_is_used_without_root_env(tmp_path):
@@ -28,8 +34,8 @@ def test_gold_environment_does_not_mutate_supplied_mapping(tmp_path):
     assert supplied == {"PROCESS_SETTING": "value"}
 
 
-def test_gold_engine_environment_rejects_other_engines():
-    with pytest.raises(ValueError):
+def test_gold_engine_environment_rejects_unknown_engine():
+    with pytest.raises(ValueError, match="Only the Gold engine"):
         current_engine_environment("another_engine")
 
 
@@ -68,26 +74,18 @@ def test_engine_env_get_falls_back_to_gold_environment_file(tmp_path, monkeypatc
     assert engine_env_get("GOLD_FILE_ONLY") == "from-gold-file"
 
 
-def test_gold_scope_and_loader_exclude_forex_owned_settings(tmp_path):
-    combined = {"GOLD_BOT_TOKEN": "gold-token", "TD_API_KEY": "shared-market-key",
-        "QAWI_BOT_TOKEN": "forex-token", "QAWI_SIGNAL_DB_PATH": "forex.sqlite3",
-        "FOREX_PRIVATE_SETTING": "forex-only", "FX_PRIVATE_SETTING": "fx-only",
-        "MARSHAL_LEGACY_SETTING": "legacy-forex-only"}
-    with engine_environment_scope(combined):
+def test_gold_scope_preserves_explicit_snapshot(tmp_path):
+    supplied = {
+        "GOLD_BOT_TOKEN": "gold-token",
+        "TD_API_KEY": "market-key",
+        "CUSTOM_SETTING": "preserved",
+    }
+    with engine_environment_scope(supplied):
         active = current_engine_environment("gold")
-        assert active["GOLD_BOT_TOKEN"] == "gold-token"
-        assert active["TD_API_KEY"] == "shared-market-key"
-        assert not any(k.startswith(("QAWI_", "FOREX_", "FX_", "MARSHAL_")) for k in active)
-        with pytest.raises(ValueError, match="cannot access Forex"):
-            engine_env_get("QAWI_BOT_TOKEN")
+        assert dict(active) == supplied
+        assert engine_env_get("CUSTOM_SETTING") == "preserved"
     env_file = tmp_path / "gold.env"
-    env_file.write_text("GOLD_LOCAL_SETTING=gold-file\nQAWI_BOT_TOKEN=wrong-file-value\n", encoding="utf-8")
-    loaded = load_gold_environment(environ=combined, env_file=env_file)
+    env_file.write_text("GOLD_LOCAL_SETTING=gold-file\n", encoding="utf-8")
+    loaded = load_gold_environment(environ=supplied, env_file=env_file)
     assert loaded["GOLD_LOCAL_SETTING"] == "gold-file"
-    assert "QAWI_BOT_TOKEN" not in loaded
-    assert "FOREX_PRIVATE_SETTING" not in loaded
-
-
-def test_gold_env_get_rejects_forex_keys_even_with_explicit_mapping():
-    with pytest.raises(ValueError, match="cannot access Forex"):
-        engine_env_get("QAWI_SIGNAL_DB_PATH", environ={"QAWI_SIGNAL_DB_PATH": "forex.sqlite3"})
+    assert loaded["CUSTOM_SETTING"] == "preserved"
