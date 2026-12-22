@@ -46,3 +46,28 @@ def test_typed_configuration_objects_reject_invalid_values():
         UnifiedConfig(token="token", admin_id=0, td_api_key="key")
     with pytest.raises(TypeError, match="dry_run must be a bool"):
         UnifiedConfig(token="token", admin_id=7, td_api_key="key", dry_run="yes")
+
+@pytest.mark.parametrize(
+    ("engine_name", "foreign_key"),
+    [
+        ("gold", "QAWI_BOT_TOKEN"),
+        ("gold", "FOREX_CLIENT_SECRET"),
+        ("gold", "FX_ACCOUNT_ID"),
+        ("gold", "MARSHAL_TOKEN"),
+        ("forex", "GOLD_BOT_TOKEN"),
+    ],
+)
+def test_engine_env_get_rejects_foreign_keys_even_with_explicit_mapping(
+    engine_name, foreign_key
+):
+    config = EngineConfig(name=engine_name, values={"SAFE_SETTING": "allowed"})
+    with engine_environment_scope(config):
+        with pytest.raises(ValueError, match="cannot access a setting owned by the other engine"):
+            engine_env_get(foreign_key, environ={foreign_key: "must-not-be-readable"})
+
+
+def test_engine_env_get_keeps_explicit_values_inside_the_active_engine_scope():
+    config = EngineConfig(name="gold", values={"GOLD_SETTING": "scoped"})
+    with engine_environment_scope(config):
+        assert engine_env_get("GOLD_SETTING", environ={"GOLD_SETTING": "explicit"}) == "explicit"
+        assert engine_env_get("GOLD_SETTING") == "scoped"
