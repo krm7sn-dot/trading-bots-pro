@@ -24,16 +24,24 @@ def _read_env_file(path: Path, values: dict[str, str]) -> None:
     add_env_file_defaults(path, values)
 
 
-def _without_foreign_engine_settings(name: str, values: Mapping[str, str]) -> dict[str, str]:
+def _is_foreign_engine_setting(name: str, key: str) -> bool:
+    """Return whether a setting belongs exclusively to the other engine."""
+    normalized = str(key).upper()
     if name == "gold":
         prefixes = ("QAWI_", "FOREX_", "FX_", "MARSHAL_")
     elif name == "forex":
         prefixes = ("GOLD_",)
     else:
         raise ValueError("Unsupported engine configuration.")
-    return {key: value for key, value in values.items()
-            if not str(key).upper().startswith(prefixes)}
+    return normalized.startswith(prefixes)
 
+
+def _without_foreign_engine_settings(name: str, values: Mapping[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in values.items()
+        if not _is_foreign_engine_setting(name, key)
+    }
 
 def load_root_environment(path: Path | None = None) -> dict[str, str]:
     values = dict(os.environ)
@@ -120,9 +128,17 @@ def engine_environment_scope(config: EngineConfig):
 
 
 def engine_env_get(key: str, default: str = "", environ: Mapping[str, str] | None = None) -> str:
-    env = environ if environ is not None else _ACTIVE_ENGINE_ENV.get()
-    if env is None:
-        env = os.environ
+    """Read a setting without crossing an active engine's namespace boundary."""
+    active = _ACTIVE_ENGINE_ENV.get()
+    if active is not None:
+        active_name = active.get("ZAQORA_ENGINE_NAME")
+        if active_name in {"gold", "forex"} and _is_foreign_engine_setting(active_name, key):
+            raise ValueError(
+                f"{active_name} configuration cannot access a setting owned by the other engine."
+            )
+        env = active if environ is None else environ
+    else:
+        env = os.environ if environ is None else environ
     return str(env.get(key, default))
 
 
