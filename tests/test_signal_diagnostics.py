@@ -37,8 +37,8 @@ def test_environment_rejects_dry_run_disabled(monkeypatch):
 
 
 def test_provider_scope_allows_only_get_for_two_data_providers(monkeypatch):
-    from unified_bot import provider
-    from unified_bot.safety import SafetyGateBlocked
+    from gold_bot import provider
+    from gold_bot.safety import SafetyGateBlocked
 
     get_td = urllib.request.Request("https://api.twelvedata.com/time_series", method="GET")
     get_calendar = urllib.request.Request("https://nfs.faireconomy.media/ff_calendar_thisweek.json", method="GET")
