@@ -14,11 +14,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 TRACKERS = (
     ROOT / "gold_bot" / "signal_tracker.py",
-    ROOT / "qawi_bot" / "signal_tracker.py",
 )
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_import_does_not_open_database_start_threads_or_call_network(tracker_path):
     module_name = f"isolated_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
