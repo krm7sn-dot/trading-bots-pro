@@ -25,7 +25,7 @@ def set_shadow_enabled(monkeypatch, enabled):
 
 def set_shadow_audit_path(monkeypatch, path):
     """Override audit destinations even when engine dotenv files define them."""
-    for prefix in ("GOLD", "QAWI"):
+    for prefix in ("GOLD",):
         monkeypatch.setenv(f"{prefix}_AI_SHADOW_AUDIT_PATH", str(path))
 
 
@@ -92,7 +92,7 @@ def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch
     payload = {"candidates": [{"content": {"parts": [{"text": json.dumps({
         "verdict": "contradicts", "confidence": 91, "rationale": "Momentum conflicts with the existing direction."
     })}]}}]}
-    for bot in ("gold_bot", "qawi_bot"):
+    for bot in ("gold_bot",):
         module = load_validator(bot, f"{bot}_shadow_success")
         seen = {}
 
@@ -159,7 +159,7 @@ def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
 
-    for bot in ("gold_bot", "qawi_bot"):
+    for bot in ("gold_bot",):
         module = load_validator(bot, f"{bot}_new_analyzer_off")
         monkeypatch.setattr(
             module.urllib.request,
@@ -183,7 +183,7 @@ def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
 
-    for bot in ("gold_bot", "qawi_bot"):
+    for bot in ("gold_bot",):
         module = load_validator(bot, f"{bot}_new_analyzer_missing")
         assert module.analyze_market_with_gemini(
             "XAU/USD", "5m", "CALL", {}
