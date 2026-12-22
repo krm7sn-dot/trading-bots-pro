@@ -4,7 +4,7 @@ This integration uses Spotware's official Python SDK and the cTrader **Demo** pr
 
 ## Environment variables
 
-Set these in the local .env file (never commit a real .env):
+Set these in the local Gold `.env` file (never commit a real `.env`):
 
 ~~~dotenv
 CTRADER_ENV=demo
@@ -34,13 +34,13 @@ The project requirements include Spotware's ctrader-open-api SDK.
 
 ## Read-only smoke test
 
-From the repository root, with the intended .env populated:
+From the repository root, with the intended Gold `.env` populated:
 
 ~~~powershell
-py -m tools.ctrader_readonly_diagnostics --live --confirm-read-only --env-file .env --symbols XAUUSD EURUSD --periods M1 M5 M15 M30 H1 H4 --count 60
+py -m tools.ctrader_readonly_diagnostics --live --confirm-read-only --env-file gold_bot/.env --symbols XAUUSD --periods M1 M5 M15 M30 H1 H4 --count 60
 ~~~
 
-For Gold/Qawi-specific env files, use --env-file gold_bot/.env or --env-file qawi_bot/.env after placing the cTrader variables in that file. The default request includes H4 and checks for at least 20 returned bars. It prints symbol IDs, candle counts, latest candle timestamps, latest closes, tick volume, freshness status, and history-gap diagnostics. It never prints credentials or OAuth tokens.
+The default request includes H4 and checks for at least 20 returned bars. It prints symbol IDs, candle counts, latest candle timestamps, latest closes, tick volume, freshness status, and history-gap diagnostics. It never prints credentials or OAuth tokens.
 
 ### Freshness and history quality
 
@@ -48,9 +48,9 @@ For Gold/Qawi-specific env files, use --env-file gold_bot/.env or --env-file qaw
 - Each timeframe reports `FRESH`, `STALE`, `FUTURE`, `MARKET_CLOSED`, or `INSUFFICIENT`, plus expected close, age, count deficit, and detected missing intervals.
 - Each timeframe also reports an independent `history_quality`: `COMPLETE` means the requested candle count was returned with no detected gaps; `GAPPED` means the requested count was returned but one or more missing intervals were detected; `SHORT` means fewer than the requested count (or the minimum usable history) was returned. When both a count deficit and gaps exist, `SHORT` takes precedence; the gap details remain available in `missing_bars` and `gaps`.
 - Freshness and history quality are separate dimensions: a timeframe can be `FRESH` and still be `SHORT` or `GAPPED`. Neither label alone authorizes a trading signal.
-- `MARKET_CLOSED` is a generic weekend heuristic (Friday 21:00 UTC through Sunday 21:00 UTC), **not** a broker-specific trading-hours or holiday calendar. Treat it as an informational classification, not proof that the broker's instrument is closed. Holidays and symbol-specific sessions can require separate calendars.
+- `MARKET_CLOSED` is a generic weekend heuristic (Friday 21:00 UTC through Sunday 21:00 UTC), **not** a broker-specific trading-hours or holiday calendar. Treat it as an informational classification, not proof that the broker's instrument is closed.
 - Gaps are reported as possible missing intervals. Weekends are excluded, but broker holidays, illiquid periods, and symbols with no incoming ticks can still produce legitimate gaps. cTrader only creates trendbars when ticks arrive.
-- A successful connection or `FRESH` classification does not itself authorize a trading signal. Gold/Qawi must retain their independent provider-quality and risk gates.
+- A successful connection or `FRESH` classification does not itself authorize a trading signal. Gold must retain its independent provider-quality and risk gates.
 
 ### Automatic OAuth token renewal
 
@@ -76,8 +76,8 @@ The non-secret flags CTRADER_ENV=demo and CTRADER_READ_ONLY=1 belong in workflow
 
 ## Important limitations
 
-- cTrader's Python SDK is asynchronous (Twisted); this command runs as a separate diagnostic process and does not start either Telegram bot.
-- This stage verifies cTrader connectivity and OHLCV history independently. It does not switch Gold/Qawi production candle routing away from Twelve Data. Provider integration requires a separate change and provider-fallback tests.
+- cTrader's Python SDK is asynchronous (Twisted); this command runs as a separate diagnostic process and does not start the Telegram bot.
+- This stage verifies cTrader connectivity and OHLCV history independently. It does not switch Gold production candle routing away from Twelve Data. Provider integration requires a separate change and provider-fallback tests.
 - cTrader trendbar volume is tick volume. It is labeled `ctrader_tick_volume`; it is not represented as exchange-traded volume.
 - cTrader symbol IDs and display names are broker/account specific.
 - cTrader documents limits of 5 historical requests per second and 50 non-historical requests per second per connection. This diagnostic serializes requests.
