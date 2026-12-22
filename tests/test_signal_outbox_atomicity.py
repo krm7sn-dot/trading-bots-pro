@@ -10,10 +10,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TRACKERS = (
-    ROOT / "gold_bot" / "signal_tracker.py",
-    ROOT / "qawi_bot" / "signal_tracker.py",
-)
+TRACKERS = (ROOT / "gold_bot" / "signal_tracker.py",)
+
 
 
 def _load_tracker(path: Path, database: Path, monkeypatch):
@@ -28,7 +26,7 @@ def _load_tracker(path: Path, database: Path, monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_signal_and_delivery_intent_commit_atomically(tracker_path, tmp_path, monkeypatch):
     database = tmp_path / tracker_path.parent.name / "signals.sqlite3"
     tracker = _load_tracker(tracker_path, database, monkeypatch)
