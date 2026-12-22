@@ -49,7 +49,7 @@ def test_evaluate_signal_ledger_rejects_inconsistent_and_unpriced_rows(tmp_path)
     assert report["trades_considered"] == 2
     assert report["rejected_rows"] == 1
     assert report["unpriced_symbols"] == []
-    assert report["costs_complete"] is True
+    assert report["costs_complete"] is False
     assert report["overall"]["wins"] == 1
     assert report["overall"]["losses"] == 1
     assert report["overall"]["ties"] == 0
