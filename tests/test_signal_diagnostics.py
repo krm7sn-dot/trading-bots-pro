@@ -36,7 +36,7 @@ def test_environment_rejects_dry_run_disabled(monkeypatch):
         module._environment()
 
 
-def test_provider_scope_allows_only_get_for_two_data_providers(monkeypatch):
+def test_gold_diagnostic_provider_scope_allows_only_approved_get_requests(monkeypatch):
     from gold_bot import provider
     from gold_bot.safety import SafetyGateBlocked
 
@@ -201,8 +201,6 @@ def test_gold_scoped_risk_costs_take_precedence_over_legacy_key(monkeypatch):
 
 def test_diagnostic_risk_validation_uses_gold_dotenv_snapshot(monkeypatch):
     module = load_tool()
-    from types import SimpleNamespace
-
     expected = {
         "ZAQORA_UNIFIED_MODE": "1",
         "GOLD_RISK_COSTS_JSON": '{"XAU/USD":{"spread_price":0.25,"commission_bps_round_turn":0}}',
@@ -215,8 +213,7 @@ def test_diagnostic_risk_validation_uses_gold_dotenv_snapshot(monkeypatch):
                         lambda mins: {"available": True, "danger": False, "message": "safe"})
     monkeypatch.setattr(module, "analyze_gold_multi_candles",
                         lambda candles: {"signal": "WAIT", "reason": "test", "frames": {}})
-    monkeypatch.setattr(module, "load_engine_config",
-                        lambda name, base: SimpleNamespace(values=expected))
+    monkeypatch.setattr(module, "load_gold_environment", lambda base: expected)
     captured = {}
     def validate(symbols, *, environ=None):
         captured["symbols"] = symbols
