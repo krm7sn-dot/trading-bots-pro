@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_validator(bot, name):
     # Import through the package so internal sibling imports resolve exactly
-    # as they do in the unified application.
+    # as they do in the standalone Gold application.
     module = importlib.import_module(f"{bot}.ai_validator")
     # These tests exercise standalone runtime environment reads. Reload so a
     # prior unified-engine import scope cannot leak its immutable snapshot.
@@ -19,7 +19,7 @@ def set_shadow_enabled(monkeypatch, enabled):
     """Set both legacy and engine-scoped switches for standalone tests."""
     # Explicitly override dotenv-loaded values in both engine snapshots.
     value = "1" if enabled else "0"
-    for prefix in ("GOLD", "QAWI"):
+    for prefix in ("GOLD",):
         monkeypatch.setenv(f"{prefix}_AI_SHADOW_ENABLED", value)
 
 
@@ -58,10 +58,10 @@ def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_pat
     set_shadow_enabled(monkeypatch, False)
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(tmp_path / "audit.log"))
-    for bot in ("gold_bot", "qawi_bot"):
+    for bot in ("gold_bot",):
         module = load_validator(bot, f"{bot}_shadow_off")
         monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network called")))
-        assert module.verify_signal_with_gemini("EUR/USD", "5m", "CALL", "market context") == "CALL"
+        assert module.verify_signal_with_gemini("XAU/USD", "5m", "CALL", "market context") == "CALL"
         assert module.verify_signal_with_gemini("EUR/USD", "5m", "PUT", "market context") == "PUT"
         assert module.verify_signal_with_gemini("EUR/USD", "5m", "UNKNOWN", "") == "WAIT"
         assert not (tmp_path / "audit.log").exists()
@@ -126,7 +126,7 @@ def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch,
     audit = tmp_path / "failures.log"
     monkeypatch.setenv("AI_SHADOW_AUDIT_PATH", str(audit))
     set_shadow_audit_path(monkeypatch, audit)
-    module = load_validator("qawi_bot", "qawi_shadow_failures")
+    module = load_validator("gold_bot", "gold_shadow_failures")
     mock_provider_request(monkeypatch, module, lambda request, timeout: FakeResponse({"candidates": []}))
     assert module.verify_signal_with_gemini("EUR/USD", "1m", "CALL", "ctx") == "CALL"
     mock_provider_request(monkeypatch, module, lambda request, timeout: (_ for _ in ()).throw(urllib.error.URLError("private-url")))
@@ -212,7 +212,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
         }]
     }
 
-    for bot, signal in (("gold_bot", "CALL"), ("qawi_bot", "PUT")):
+    for bot, signal in (("gold_bot", "CALL"),):
         module = load_validator(bot, f"{bot}_new_analyzer_success")
         seen = {}
 
@@ -289,40 +289,3 @@ def test_new_market_analyzer_invalid_response_and_network_failure(
     assert "simulated timeout" not in audit.read_text()
 
 
-
-def test_forex_market_ai_uses_qawi_setting_in_unified_mode(monkeypatch):
-    import importlib
-
-    monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
-    monkeypatch.setenv("QAWI_AI_SHADOW_ENABLED", "1")
-    monkeypatch.delenv("AI_SHADOW_ENABLED", raising=False)
-    importlib.reload(importlib.import_module("qawi_bot.config"))
-    importlib.reload(importlib.import_module("qawi_bot.ai_validator"))
-    module = importlib.reload(importlib.import_module("qawi_bot.signal_bot"))
-    monkeypatch.setattr(module, "ADMIN_COMMANDS_ONLY", False)
-    calls = {}
-
-    def fake_snapshot(**kwargs):
-        calls["snapshot"] = kwargs
-        return {"schema_version": 1}
-
-    def fake_analyze(pair, timeframe, direction, snapshot):
-        calls["analyze"] = (pair, timeframe, direction, snapshot)
-        return {"signal_assessment": "supports"}
-
-    monkeypatch.setattr(module, "build_market_snapshot", fake_snapshot)
-    monkeypatch.setattr(module, "analyze_market_with_gemini", fake_analyze)
-
-    result = module._run_forex_market_ai(
-        "EUR/USD",
-        "5min",
-        "CALL",
-        "technical note",
-        {"timeframe": "5min", "ltf": [], "htf": [], "htf_timeframe": "4h"},
-    )
-
-    assert result["signal_assessment"] == "supports"
-    assert result["trading_methodologies"] == {}
-    assert result["news_headlines"] == []
-    assert result["economic_events"] == []
-    assert calls["analyze"][0:3] == ("EUR/USD", "5min", "CALL")
