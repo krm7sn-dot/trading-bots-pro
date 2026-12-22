@@ -2,8 +2,8 @@
 
 ## Purpose
 
-`ADMIN_COMMANDS_ONLY=1` starts a restricted Telegram command interface for the
-standalone Gold and Forex (Qawi) bots. It is intended for administrative status
+`ADMIN_COMMANDS_ONLY=1` starts a restricted Telegram command interface for
+the standalone Zaqora Gold bot. It is intended for administrative status
 checks only, not for market analysis or signal delivery.
 
 ## Required settings
@@ -13,7 +13,7 @@ Set both:
 - `ADMIN_COMMANDS_ONLY=1`
 - `UNIFIED_DRY_RUN=1`
 
-A positive numeric `ADMIN_ID` and the relevant bot token are also required.
+A positive numeric `ADMIN_ID` and `GOLD_BOT_TOKEN` are also required.
 A Twelve Data API key is not required in this mode.
 
 The mode refuses to start if `UNIFIED_DRY_RUN` is disabled. The dedicated
@@ -36,39 +36,33 @@ handlers in this mode. The start response has no analysis keyboard.
 
 ## Disabled behavior
 
-While active, both bots:
+While active, the Gold bot:
 
-- Do not start signal trackers, outbox workers, scanners, or broadcast tasks.
-- Do not run market analysis or signal generation.
-- Do not accept analysis buttons, photos, stickers, or OTC close submissions.
-- Do not invoke Gemini shadow analysis.
-- Do not persist or dispatch signals or trades.
+- Does not start signal trackers, outbox workers, scanners, or broadcast tasks.
+- Does not run market analysis or signal generation.
+- Does not accept analysis buttons, photos, or stickers.
+- Does not invoke Gemini shadow analysis.
+- Does not persist or dispatch signals or trades.
 
 The `/health` and `/stats` commands are limited to local operational and
 historical read paths. They do not request live quotes or write signal rows.
 
-## Termux startup
+## Windows PowerShell startup
 
-Run each bot in its own Termux session from the repository root:
+From the repository root, with the private Gold environment configured:
 
-```sh
-cd ~/trading_bots_pro
-ADMIN_COMMANDS_ONLY=1 UNIFIED_DRY_RUN=1 .venv/bin/python -m gold_bot.gold_bot
+```powershell
+$env:ADMIN_COMMANDS_ONLY = "1"
+$env:UNIFIED_DRY_RUN = "1"
+py -m gold_bot.gold_bot
 ```
 
-In a second Termux session:
-
-```sh
-cd ~/trading_bots_pro
-ADMIN_COMMANDS_ONLY=1 UNIFIED_DRY_RUN=1 .venv/bin/python -m qawi_bot.signal_bot
-```
-
-Stop either process with `Ctrl+C`. These commands start Telegram polling;
-they do not start live market-data access or trading. Do not set
+This starts Telegram polling for the restricted admin interface only. It does
+not start live market-data access or trading. Do not set
 `UNIFIED_DRY_RUN=0` while this mode is active.
 
 ## Tests
 
 `tests/test_admin_commands_only.py` uses fake application/update objects and
-direct async handler calls. It does not call `run_polling`, connect to Telegram,
-or invoke external providers.
+direct async handler calls. It does not call real `run_polling`, connect to
+Telegram, or invoke external providers.
