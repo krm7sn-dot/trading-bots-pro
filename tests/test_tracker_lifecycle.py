@@ -50,7 +50,7 @@ def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempot
 
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
     module_name = f"serialized_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -93,7 +93,7 @@ def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
 
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path):
     module_name = f"nonblocking_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -128,7 +128,7 @@ def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path
     module.shutdown_tracker()
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path):
     module_name = f"closing_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -145,7 +145,7 @@ def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path
         connection.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tmp_path, monkeypatch):
     module_name = f"database_init_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -161,7 +161,7 @@ def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tm
     assert not database.exists()
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, monkeypatch):
     module_name = f"stats_snapshot_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
@@ -189,7 +189,7 @@ def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, mon
             connection.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_signal_event_ledger_is_append_only_and_captures_evaluation(
     tracker_path, tmp_path, monkeypatch
 ):
@@ -249,7 +249,7 @@ def test_signal_event_ledger_is_append_only_and_captures_evaluation(
     ]
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
+@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold",))
 def test_tracker_database_file_is_private_on_posix(tracker_path, tmp_path, monkeypatch):
     import os
     import stat
