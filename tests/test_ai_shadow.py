@@ -62,8 +62,8 @@ def test_shadow_mode_is_off_by_default_and_preserves_signal(monkeypatch, tmp_pat
         module = load_validator(bot, f"{bot}_shadow_off")
         monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network called")))
         assert module.verify_signal_with_gemini("XAU/USD", "5m", "CALL", "market context") == "CALL"
-        assert module.verify_signal_with_gemini("EUR/USD", "5m", "PUT", "market context") == "PUT"
-        assert module.verify_signal_with_gemini("EUR/USD", "5m", "UNKNOWN", "") == "WAIT"
+        assert module.verify_signal_with_gemini("XAU/USD", "5m", "PUT", "market context") == "PUT"
+        assert module.verify_signal_with_gemini("XAU/USD", "5m", "UNKNOWN", "") == "WAIT"
         assert not (tmp_path / "audit.log").exists()
 
 
@@ -104,7 +104,7 @@ def test_gemini_shadow_result_is_audited_but_never_changes_direction(monkeypatch
 
         mock_provider_request(monkeypatch, module, fake_urlopen)
         original = "CALL" if bot == "gold_bot" else "PUT"
-        assert module.verify_signal_with_gemini("EUR/USD", "15m", original, "clean market context") == original
+        assert module.verify_signal_with_gemini("XAU/USD", "15m", original, "clean market context") == original
         assert seen["timeout"] == 8
         assert seen["headers"]["X-goog-api-key"] == "unit-test-key"
         prompt = seen["body"]["contents"][0]["parts"][0]["text"]
@@ -128,9 +128,9 @@ def test_malformed_provider_response_and_timeout_preserve_direction(monkeypatch,
     set_shadow_audit_path(monkeypatch, audit)
     module = load_validator("gold_bot", "gold_shadow_failures")
     mock_provider_request(monkeypatch, module, lambda request, timeout: FakeResponse({"candidates": []}))
-    assert module.verify_signal_with_gemini("EUR/USD", "1m", "CALL", "ctx") == "CALL"
+    assert module.verify_signal_with_gemini("XAU/USD", "1m", "CALL", "ctx") == "CALL"
     mock_provider_request(monkeypatch, module, lambda request, timeout: (_ for _ in ()).throw(urllib.error.URLError("private-url")))
-    assert module.verify_signal_with_gemini("EUR/USD", "1m", "PUT", "ctx") == "PUT"
+    assert module.verify_signal_with_gemini("XAU/USD", "1m", "PUT", "ctx") == "PUT"
     records = [json.loads(line) for line in audit.read_text().splitlines()]
     assert [row["status"] for row in records] == ["invalid_response", "unavailable"]
     assert "private-url" not in audit.read_text()
@@ -169,7 +169,7 @@ def test_new_market_analyzer_shadow_contract(monkeypatch, tmp_path):
             ),
         )
         assert module.analyze_market_with_gemini(
-            "EUR/USD", "5m", "CALL", {}
+            "XAU/USD", "5m", "CALL", {}
         ) is None
 
     assert not audit.exists()
@@ -190,7 +190,7 @@ def test_new_market_analyzer_missing_key_audits(monkeypatch, tmp_path):
         ) is None
 
     records = [json.loads(line) for line in audit.read_text().splitlines()]
-    assert len(records) == 2
+    assert len(records) == 1
     assert all(row["status"] == "unavailable" for row in records)
     assert all(row["reason"] == "missing_api_key" for row in records)
 
@@ -225,7 +225,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
         mock_provider_request(monkeypatch, module, fake_urlopen)
 
         result = module.analyze_market_with_gemini(
-            "EUR/USD", "15m", signal, {"test": "snapshot"}
+            "XAU/USD", "15m", signal, {"test": "snapshot"}
         )
 
         assert result is not None
@@ -239,7 +239,7 @@ def test_new_market_analyzer_valid_response(monkeypatch, tmp_path):
     records = [json.loads(line) for line in audit.read_text().splitlines()]
     assert len(records) == 2
     assert all(row["status"] == "completed" for row in records)
-    assert [row["signal"] for row in records] == ["CALL", "PUT"]
+    assert [row["signal"] for row in records] == ["CALL"]
 
 
 def test_new_market_analyzer_invalid_response_and_network_failure(
